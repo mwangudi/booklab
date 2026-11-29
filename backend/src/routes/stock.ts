@@ -4,7 +4,7 @@ import { authGuard, requireRole, branchScope, enforceWriteBranch, isAdmin } from
 import { can, requireCapability } from '../middleware/permissions.js';
 import { SYNC_ROLE, enqueueOutbox, recordMovement } from '../lib/outbox.js';
 import { actor, auditRequest, writeAudit } from '../lib/audit.js';
-import { DUE_WINDOW_DAYS, FULL_COUNT_SHARE, daysUntil, nextDueAfter, scheduleStatus, startOfDay } from '../lib/stockTakeSchedule.js';
+import { DUE_WINDOW_DAYS, FULL_COUNT_SHARE, daysUntil, nextDueAfter, scheduleStatus, startOfDay, type Frequency } from '../lib/stockTakeSchedule.js';
 
 const stockSetSchema = z.object({ branchId: z.number().int(), bookId: z.number().int(), quantity: z.number().int(), note: z.string().max(200).optional() });
 // Any price omitted is left as it was; an explicit null clears it back to the
@@ -412,7 +412,8 @@ export async function stockRoutes(app: FastifyInstance) {
       } else if (coverage < FULL_COUNT_SHARE) {
         results.schedule = { completed: false, coverage, nextDue: schedule.nextDue, reason: 'not a full count' };
       } else {
-        const nextDue = nextDueAfter(schedule.nextDue, schedule.frequency, now);
+        // A plain string on the SQLite (laptop) client, the enum on MySQL: same three values.
+        const nextDue = nextDueAfter(schedule.nextDue, schedule.frequency as Frequency, now);
         await app.prisma.stockTakeSchedule.update({
           where: { branchId },
           data: { lastDoneAt: now, lastDoneById: req.user.id, nextDue },

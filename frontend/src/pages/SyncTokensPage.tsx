@@ -12,14 +12,20 @@ import { dateTime } from '../lib/format';
 
 interface SyncToken {
   id: number;
-  branchId: number;
+  /** Null for a head-office laptop, which syncs every branch. */
+  branchId: number | null;
   label: string;
   active: boolean;
   createdAt: string;
   lastUsedAt: string | null;
   revokedAt: string | null;
-  branch: { name: string; code: string };
+  branch: { name: string; code: string } | null;
 }
+
+/** The picker's value for a head-office (all-branch) laptop. */
+const HEAD_OFFICE = 'HQ';
+const HEAD_OFFICE_NAME = 'Head office (all branches)';
+const branchName = (t: SyncToken) => t.branch?.name ?? HEAD_OFFICE_NAME;
 
 export default function SyncTokensPage() {
   const { data: tokens, loading, refresh } = useApi<SyncToken[]>('/api/sync/tokens');
@@ -35,12 +41,12 @@ export default function SyncTokensPage() {
 
   const issue = async () => {
     setError(null);
-    if (!branchId) return setError('Choose the branch this laptop belongs to.');
+    if (!branchId) return setError('Choose the branch this laptop belongs to, or head office.');
     setIssuing(true);
     try {
       const r = await api.post<{ token: string; branchName: string }>('/api/sync/token', {
-        branchId: Number(branchId),
-        label: label.trim() || 'Branch laptop',
+        branchId: branchId === HEAD_OFFICE ? null : Number(branchId),
+        label: label.trim() || (branchId === HEAD_OFFICE ? 'Head office laptop' : 'Branch laptop'),
       });
       setIssued({ token: r.token, branchName: r.branchName });
       setOpen(false);
@@ -66,11 +72,11 @@ export default function SyncTokensPage() {
 
   const columns: Column<SyncToken>[] = [
     {
-      key: 'branch', filter: 'select', header: 'Branch', sortable: true, accessor: (t) => t.branch.name,
+      key: 'branch', filter: 'select', header: 'Branch', sortable: true, accessor: (t) => branchName(t),
       render: (t) => (
         <div>
-          <div className="font-medium text-foreground">{t.branch.name}</div>
-          <div className="text-[11px] text-muted-foreground font-mono">{t.branch.code}</div>
+          <div className="font-medium text-foreground">{branchName(t)}</div>
+          <div className="text-[11px] text-muted-foreground font-mono">{t.branch?.code ?? 'ALL'}</div>
         </div>
       ),
     },
@@ -135,7 +141,7 @@ export default function SyncTokensPage() {
           <DataTable
             data={tokens ?? []}
             columns={columns}
-            searchable={(t) => `${t.branch.name} ${t.branch.code} ${t.label}`}
+            searchable={(t) => `${branchName(t)} ${t.branch?.code ?? 'ALL'} ${t.label}`}
             searchPlaceholder="Search branch or machine…"
             emptyText="No branch has been set up for offline trading yet."
             rowKey={(t) => t.id}
@@ -167,10 +173,20 @@ export default function SyncTokensPage() {
             <Select2
               value={branchId}
               onChange={setBranchId}
-              options={(branches ?? []).map((b) => ({ value: String(b.id), label: `${b.name} (${b.code})` }))}
+              options={[
+                ...(branches ?? []).map((b) => ({ value: String(b.id), label: `${b.name} (${b.code})` })),
+                { value: HEAD_OFFICE, label: `${HEAD_OFFICE_NAME}: admin laptop` },
+              ]}
               placeholder="Choose a branch…"
             />
           </FormField>
+          {branchId === HEAD_OFFICE && (
+            <Alert tone="amber">
+              A head-office laptop holds every branch&apos;s stock, customers and users, and can raise documents for any
+              branch. Set <span className="font-mono">SYNC_DOC_CODE=ADM</span> in its <span className="font-mono">backend/.env</span> so
+              its numbers (INV-2026-ADM-0001…) never meet a till&apos;s. Issue it only for a machine kept at head office.
+            </Alert>
+          )}
           <FormField label="Machine" hint="Which laptop this is for, so you know which one to revoke later.">
             <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Front till laptop" maxLength={80} />
           </FormField>
@@ -193,7 +209,7 @@ export default function SyncTokensPage() {
         {revoking && (
           <div className="space-y-4">
             <div>
-              <div className="text-sm font-medium text-foreground">{revoking.branch.name}</div>
+              <div className="text-sm font-medium text-foreground">{branchName(revoking)}</div>
               <div className="text-[11px] text-muted-foreground">{revoking.label}</div>
             </div>
             <Alert tone="amber">

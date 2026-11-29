@@ -6,7 +6,7 @@ import { can, requireAnyCapability, requireCapability } from '../middleware/perm
 import { asVatMode, type InvoiceStatus } from '../lib/enums.js';
 import { auditRequest, diff } from '../lib/audit.js';
 import { SYNC_ROLE, enqueueOutbox, queueInvoice, queueCustomerPayment } from '../lib/outbox.js';
-import { HEAD_OFFICE_CODE, idFromParam, newRef, nextInSeries, seriesStem } from '../lib/docNumber.js';
+import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries, seriesStem } from '../lib/docNumber.js';
 
 const customerSchema = z.object({
   name: z.string().min(1).max(160),
@@ -330,14 +330,15 @@ export async function invoiceRoutes(app: FastifyInstance) {
    */
   async function nextNumber(prefix: 'INV' | 'DN', branchId: number | null): Promise<string> {
     const year = kenyaYear();
-    const code = SYNC_ROLE === 'branch' ? `${year}-${await branchCode(branchId)}` : year;
+    await assertLaptopNumbering(app.prisma);
+    const code = SYNC_ROLE === 'branch' ? `${year}-${LAPTOP_DOC_CODE ?? (await branchCode(branchId))}` : year;
     const stem = seriesStem(prefix, code);
     if (prefix === 'INV') {
       const rows = await app.prisma.invoice.findMany({ where: { number: { startsWith: stem } }, select: { number: true } });
-      return nextInSeries(prefix, code, rows.map((r) => r.number));
+      return nextInSeries(prefix, code, [...rows.map((r) => r.number), ...(await cloudSeriesFloor(app.prisma, stem))]);
     }
     const rows = await app.prisma.invoice.findMany({ where: { deliveryNoteNo: { startsWith: stem } }, select: { deliveryNoteNo: true } });
-    return nextInSeries(prefix, code, rows.map((r) => r.deliveryNoteNo));
+    return nextInSeries(prefix, code, [...rows.map((r) => r.deliveryNoteNo), ...(await cloudSeriesFloor(app.prisma, stem))]);
   }
 
   const withItems = {

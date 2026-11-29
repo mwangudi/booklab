@@ -370,7 +370,8 @@ model SyncState {
 model SyncToken {
   id          Int       @id @default(autoincrement())
   jti         String    @unique
-  branchId    Int
+  /// Null for a head-office laptop: it syncs every branch's data.
+  branchId    Int?
   /// Which machine this was issued for, so the right one can be revoked.
   label       String
   active      Boolean   @default(true)
@@ -379,7 +380,8 @@ model SyncToken {
   lastUsedAt  DateTime?
   revokedAt   DateTime?
   revokedById Int?
-  branch      Branch    @relation(fields: [branchId], references: [id])
+  /// Restrict: deleting a branch must never turn its laptops' tokens into all-branch ones.
+  branch      Branch?   @relation(fields: [branchId], references: [id], onDelete: Restrict)
 
   @@index([branchId])
 }

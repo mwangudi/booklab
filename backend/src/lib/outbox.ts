@@ -122,6 +122,47 @@ export async function queueInvoice(tx: Tx, invoiceId: number): Promise<void> {
   });
 }
 
+/** Queue a quotation's current state; the cloud upserts it by uuid, as with invoices. */
+export async function queueQuotation(tx: Tx, quotationId: number): Promise<void> {
+  if (SYNC_ROLE !== 'branch') return;
+  const q = await tx.quotation.findUnique({
+    where: { id: quotationId },
+    include: {
+      branch: { select: { uuid: true } },
+      customer: { select: { uuid: true } },
+      items: { include: { book: { select: { uuid: true } } }, orderBy: { sortOrder: 'asc' } },
+    },
+  });
+  if (!q) return;
+  await enqueueOutbox(tx, 'quotation', q.uuid, {
+    number: q.number,
+    ref: q.ref,
+    branchUuid: q.branch?.uuid ?? null,
+    customerUuid: q.customer.uuid,
+    status: q.status,
+    priceTier: q.priceTier,
+    issueDate: q.issueDate,
+    validDays: q.validDays,
+    notes: q.notes,
+    subtotal: Number(q.subtotal),
+    vatTotal: Number(q.vatTotal),
+    total: Number(q.total),
+    createdAt: q.createdAt,
+    deletedAt: q.deletedAt,
+    items: q.items.map((i) => ({
+      uuid: i.uuid,
+      bookUuid: i.book?.uuid ?? null,
+      description: i.description,
+      unit: i.unit,
+      quantity: Number(i.quantity),
+      unitPrice: Number(i.unitPrice),
+      netAmount: Number(i.netAmount),
+      total: Number(i.total),
+      sortOrder: i.sortOrder,
+    })),
+  });
+}
+
 export async function queueGoodsReceipt(tx: Tx, receiptId: number): Promise<void> {
   if (SYNC_ROLE !== 'branch') return;
   const grn = await tx.goodsReceipt.findUnique({

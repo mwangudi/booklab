@@ -7,6 +7,14 @@
 #   .\reset-branch-data.ps1
 #
 # Refuses to run if the till is holding sales it has not sent yet.
+#
+#   .\reset-branch-data.ps1 -DiscardUnsent
+#
+# Only for a laptop whose unsent items are known to be test/pilot data that must
+# NOT reach the live system. Lists what would be dropped and asks you to type
+# DISCARD; the old database is still kept as a .bak.
+
+param([switch]$DiscardUnsent)
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/..").Path
@@ -48,12 +56,24 @@ db.outbox.count({ where: { syncedAt: null } })
         Write-Host "Could not read the outbox. Not wiping - check the till manually." -ForegroundColor Red
         exit 1
     }
-    if ([int]$pending -gt 0) {
+    if ([int]$pending -gt 0 -and -not $DiscardUnsent) {
         Write-Host "`n$pending item(s) still waiting to reach the cloud." -ForegroundColor Red
         Write-Host 'Wiping now would lose them. Get the till online, let it sync, then run this again.' -ForegroundColor Red
+        Write-Host '(If they are only test/pilot data that must not reach the live system, see -DiscardUnsent.)' -ForegroundColor Red
         exit 1
     }
-    Write-Host '  nothing pending.' -ForegroundColor Green
+    if ([int]$pending -gt 0) {
+        Write-Host "`n$pending item(s) have NOT been sent to the live system:" -ForegroundColor Yellow
+        Push-Location $backend
+        try { & node scripts/branch-outbox.mjs } finally { Pop-Location }
+        Write-Host "`nThey will be dropped from this laptop (the old database is kept as a .bak)." -ForegroundColor Yellow
+        $answer = Read-Host 'Type DISCARD to drop them and rebuild, anything else to stop'
+        if ($answer -cne 'DISCARD') {
+            Write-Host 'Stopped. Nothing was changed.' -ForegroundColor Green
+            exit 1
+        }
+    }
+    else { Write-Host '  nothing pending.' -ForegroundColor Green }
 }
 
 foreach ($s in $services) {

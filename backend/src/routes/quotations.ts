@@ -3,15 +3,15 @@ import { z } from 'zod';
 import { authGuard, branchScope, isAdmin, ownsBranchRecord } from '../middleware/authGuard.js';
 import { requireAnyCapability, requireCapability } from '../middleware/permissions.js';
 import { auditRequest } from '../lib/audit.js';
-import { SYNC_ROLE } from '../lib/outbox.js';
-import { idFromParam, newRef, nextInSeries } from '../lib/docNumber.js';
+import { SYNC_ROLE, queueQuotation } from '../lib/outbox.js';
+import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries } from '../lib/docNumber.js';
 import { cashierPriceProblem, itemFields, kenyaYear, lineTotalFits, priceLines, withFreshNumber, type LineInput } from './invoices.js';
 
 /**
  * Quotations: a price offer to a customer, made on its own (not from an invoice).
  * A quotation moves no stock and owes nothing; it is numbered QTN-2026-0001.
- * They live on the main system only: a branch laptop does not sync them, so it
- * refuses to make one rather than keep it where head office never sees it.
+ * A laptop may make them too: each change is queued and the main system takes it in
+ * by uuid when the laptop next syncs, as with invoices.
  */
 /** A date the server can read ("2026-11-24"); anything else is a 400, not a crash. */
 const dateString = z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'Enter a valid date.');
@@ -64,7 +64,6 @@ async function referenceProblem(
   return null;
 }
 
-const BRANCH_REFUSAL = 'Quotations are made on the main system (www.booklabbookshop.co.ke), not on a branch laptop.';
 
 export async function quotationRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authGuard);
@@ -78,11 +77,24 @@ export async function quotationRoutes(app: FastifyInstance) {
   const quotationIdFrom = (param: string) =>
     idFromParam(param, (ref) => app.prisma.quotation.findUnique({ where: { ref }, select: { id: true } }));
 
-  /** Next number in this year's company-wide series: QTN-2026-0001. */
-  async function nextNumber(): Promise<string> {
+  /**
+   * Next number in this year's series: QTN-2026-0001 on the main system. A laptop puts its
+   * own code (SYNC_DOC_CODE, else its branch's) inside the number, QTN-2026-ADM-0001, so
+   * what it makes offline can never take a number the main system has used.
+   */
+  async function nextNumber(branchId: number | null): Promise<string> {
+    await assertLaptopNumbering(app.prisma);
     const year = kenyaYear();
-    const rows = await app.prisma.quotation.findMany({ where: { number: { startsWith: `QTN-${year}-` } }, select: { number: true } });
-    return nextInSeries('QTN', year, rows.map((r) => r.number));
+    let code = year;
+    if (SYNC_ROLE === 'branch') {
+      const own = LAPTOP_DOC_CODE
+        ?? (branchId == null ? null : (await app.prisma.branch.findUnique({ where: { id: branchId }, select: { code: true } }))?.code)
+        ?? HEAD_OFFICE_CODE;
+      code = `${year}-${own}`;
+    }
+    const stem = `QTN-${code}-`;
+    const rows = await app.prisma.quotation.findMany({ where: { number: { startsWith: stem } }, select: { number: true } });
+    return nextInSeries('QTN', code, [...rows.map((r) => r.number), ...(await cloudSeriesFloor(app.prisma, stem))]);
   }
 
   /** The quotation a URL names, if this user may see it; replies 404 otherwise. */
@@ -120,7 +132,6 @@ export async function quotationRoutes(app: FastifyInstance) {
   });
 
   app.post('/', { preHandler: requireCapability('invoice.create') }, async (req, reply) => {
-    if (SYNC_ROLE === 'branch') return reply.code(409).send({ error: BRANCH_REFUSAL });
     const body = quotationSchema.parse(req.body);
     const customer = await app.prisma.customer.findUnique({ where: { id: body.customerId } });
     if (!customer || customer.deletedAt) return reply.code(400).send({ error: 'Choose a valid customer.' });
@@ -136,25 +147,30 @@ export async function quotationRoutes(app: FastifyInstance) {
       if (problem) return reply.code(400).send({ error: problem });
     }
 
-    const created = await withFreshNumber(async () => app.prisma.quotation.create({
-      data: {
-        number: await nextNumber(),
-        ref: newRef(),
-        customerId: body.customerId,
-        branchId,
-        status: body.status ?? 'DRAFT',
-        priceTier: body.priceTier,
-        ...NO_VAT,
-        issueDate: body.issueDate ? new Date(body.issueDate) : new Date(),
-        validDays: body.validDays ?? 30,
-        notes: body.notes ?? null,
-        subtotal: priced.subtotal,
-        vatTotal: priced.vatTotal,
-        total: priced.total,
-        createdById: req.user.id,
-        items: { create: priced.lines },
-      },
-      include: withItems,
+    // Created and queued for upload together, so a crash cannot leave one never sent.
+    const created = await withFreshNumber(async () => app.prisma.$transaction(async (tx) => {
+      const q = await tx.quotation.create({
+        data: {
+          number: await nextNumber(branchId),
+          ref: newRef(),
+          customerId: body.customerId,
+          branchId,
+          status: body.status ?? 'DRAFT',
+          priceTier: body.priceTier,
+          ...NO_VAT,
+          issueDate: body.issueDate ? new Date(body.issueDate) : new Date(),
+          validDays: body.validDays ?? 30,
+          notes: body.notes ?? null,
+          subtotal: priced.subtotal,
+          vatTotal: priced.vatTotal,
+          total: priced.total,
+          createdById: req.user.id,
+          items: { create: priced.lines },
+        },
+        include: withItems,
+      });
+      await queueQuotation(tx, q.id);
+      return q;
     }));
     await auditRequest(app.prisma, req, {
       entity: 'quotation', entityId: created.id, branchId: created.branchId, action: 'CREATE',
@@ -164,7 +180,6 @@ export async function quotationRoutes(app: FastifyInstance) {
   });
 
   app.patch('/:id', { preHandler: requireCapability('invoice.create') }, async (req, reply) => {
-    if (SYNC_ROLE === 'branch') return reply.code(409).send({ error: BRANCH_REFUSAL });
     const before = await load(req, (req.params as { id: string }).id);
     if (!before) return reply.code(404).send({ error: 'Quotation not found' });
     const body = quotationUpdateSchema.parse(req.body);
@@ -212,6 +227,7 @@ export async function quotationRoutes(app: FastifyInstance) {
           ...(priced ? { subtotal: priced.subtotal, vatTotal: priced.vatTotal, total: priced.total } : {}),
         },
       });
+      await queueQuotation(tx, before.id);
       return tx.quotation.findUniqueOrThrow({ where: { id: before.id }, include: withItems });
     });
     await auditRequest(app.prisma, req, {
@@ -222,14 +238,16 @@ export async function quotationRoutes(app: FastifyInstance) {
   });
 
   app.delete('/:id', { preHandler: requireCapability('invoice.create') }, async (req, reply) => {
-    if (SYNC_ROLE === 'branch') return reply.code(409).send({ error: BRANCH_REFUSAL });
     const q = await load(req, (req.params as { id: string }).id);
     if (!q) return reply.code(404).send({ error: 'Quotation not found' });
     // A quotation the customer has seen is a record of what was offered: a manager removes it.
     if (q.status !== 'DRAFT' && req.user.role === 'CASHIER') {
       return reply.code(403).send({ error: 'Only a manager can delete a quotation that has been sent.' });
     }
-    await app.prisma.quotation.update({ where: { id: q.id }, data: { deletedAt: new Date() } });
+    await app.prisma.$transaction(async (tx) => {
+      await tx.quotation.update({ where: { id: q.id }, data: { deletedAt: new Date() } });
+      await queueQuotation(tx, q.id);
+    });
     await auditRequest(app.prisma, req, {
       entity: 'quotation', entityId: q.id, branchId: q.branchId, action: 'DELETE', details: { number: q.number },
     });

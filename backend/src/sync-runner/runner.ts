@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
-import { isRef } from '../lib/docNumber.js';
+import { LAPTOP_DOC_CODE, isRef } from '../lib/docNumber.js';
 
 /** Branch-side sync runner: drains the Outbox to the cloud (push) and applies cloud
  *  master-data changes locally (pull). Both take a branch PrismaClient + cloud URL + token. */
@@ -53,9 +53,11 @@ export async function pullMaster(branch: PrismaClient, cloudBase: string, token:
   const since = state?.lastPulledAt?.toISOString();
   const url = new URL(`${cloudBase}/api/sync/pull`);
   if (since) url.searchParams.set('since', since);
+  // Ask for the high-water marks of this laptop's own number series (see /pull).
+  if (LAPTOP_DOC_CODE) url.searchParams.set('code', LAPTOP_DOC_CODE);
   const res = await fetch(url.toString(), { headers: { authorization: `Bearer ${token}` } });
   if (!res.ok) throw new Error(`pull failed: ${res.status} ${await res.text()}`);
-  const data = (await res.json()) as { serverTime: string; entities: Record<string, Json[]> };
+  const data = (await res.json()) as { serverTime: string; complete?: boolean; series?: Record<string, number>; entities: Record<string, Json[]> };
   const counts: Record<string, number> = {};
 
   for (const b of data.entities.branch ?? []) {
@@ -162,6 +164,19 @@ export async function pullMaster(branch: PrismaClient, cloudBase: string, token:
     }
   }
 
+  // Remember the highest numbers the cloud already holds in this laptop's series, so a
+  // rebuilt laptop numbers above them instead of starting again at 0001.
+  for (const [stem, max] of Object.entries(data.series ?? {})) {
+    if (!Number.isInteger(max) || max < 0) continue;
+    const entity = `series:${stem}`;
+    await branch.syncState.upsert({ where: { entity }, create: { entity, cursor: String(max) }, update: { cursor: String(max) } });
+  }
+
+  // Move the cursor only when the cloud sent everything; otherwise the rest would be skipped.
+  if (data.complete === false) {
+    console.error('[sync] the cloud sent only part of the changes (row cap reached); keeping the old cursor');
+    return { counts, serverTime: data.serverTime };
+  }
   await branch.syncState.upsert({
     where: { entity: 'master' },
     create: { entity: 'master', lastPulledAt: new Date(data.serverTime) },

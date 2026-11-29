@@ -225,6 +225,83 @@ before reporting how many products arrived.
 
 ---
 
+## The head-office (admin) laptop
+
+One laptop can be set up for head office instead of a branch. It works offline
+like a till, but holds **every branch**:
+
+- every product, price, customer, supplier and user, and the **stock of all
+  branches**, refreshed each sync;
+- it can raise invoices, quotations, payments, expenses and goods receipts for
+  **any** branch, and they upload when it is back online.
+
+It does **not** hold history: lists and reports on the laptop show what was done
+on the laptop, not past invoices or sales from the main system. Use the main
+system (www.booklabbookshop.co.ke) for that when online. Payroll and M-Pesa are
+online-only, as on a till.
+
+It is installed exactly like a till (steps 1–8 above), with two differences:
+
+1. **The token** (step 5): choose **Head office (all branches)** instead of a branch.
+2. **Its own number series**: add to `backend\.env`
+   ```
+   SYNC_DOC_CODE=ADM
+   ```
+   so what it numbers offline (`INV-2026-ADM-0001`, `QTN-2026-ADM-0001`,
+   `GRN-ADM-0001`) can never take a number a till or the main system uses.
+
+### Turning an existing till laptop into the head-office laptop
+
+The laptop labelled "Admin Laptop" was installed as a Kapsabet till during the
+pilot. First decide what happens to anything it is still holding that never
+reached the main system:
+
+- **Pilot/test data only** (the November 2026 case: the main system holds no
+  Kapsabet sales, invoices or receipts from it) — it must **not** be uploaded.
+  Follow the steps as written; step 5 discards it.
+- **Real trading** — it must be uploaded first. Before step 1, set
+  `CLOUD_URL="https://www.booklabbookshop.co.ke"` in `backend\.env`, restart the
+  services, and wait until `node scripts\branch-outbox.mjs` shows
+  `QUEUED (not yet sent): nothing`. Then follow the steps, using plain
+  `.\reset-branch-data.ps1` at step 5.
+
+1. **Revoke the old Kapsabet token** on the main system: Administration → Branch
+   sync → the "Admin Laptop" (Kapsabet) row → Revoke. From now on the laptop
+   cannot upload anything with it, so pilot data can never leak into the live
+   records, whatever happens next.
+2. **Update the code** — elevated PowerShell:
+   ```powershell
+   cd C:\booklab\branch
+   .\update-branch.ps1
+   ```
+3. **Issue the head-office token** on the main system: Administration → Branch
+   sync → Issue token → **Head office (all branches): admin laptop**, machine
+   "Admin laptop". Copy it — it is shown once.
+4. **Change the laptop's settings** in `C:\booklab\backend\.env`:
+   ```
+   CLOUD_URL="https://www.booklabbookshop.co.ke"
+   SYNC_TOKEN="<the new head-office token>"
+   SYNC_DOC_CODE=ADM
+   ```
+   (The old address was retired on 28 October, which is when this laptop
+   stopped syncing.)
+5. **Rebuild its data for all branches**, dropping the pilot data — elevated:
+   ```powershell
+   cd C:\booklab\branch
+   .\reset-branch-data.ps1 -DiscardUnsent
+   ```
+   It lists anything unsent and asks you to type `DISCARD`; with nothing unsent
+   it just carries on. The old database is kept as a `branch.db.<date>.bak`. It
+   then waits for the first pull; the product count it reports should match the
+   main system.
+6. **Check it**: open `http://127.0.0.1:4000`, sign in as an admin, and confirm:
+   - Stock shows **all three branches** with real (non-zero) figures;
+   - a test quotation is numbered `QTN-2026-ADM-0001` (delete it afterwards);
+   - on the main system, Administration → Branch sync shows the head-office
+     token with a recent "last used" time.
+
+---
+
 ## If a laptop is lost or replaced
 
 Revoke its token: **Administration → Branch sync → Revoke**. That machine stops

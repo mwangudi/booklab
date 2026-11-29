@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { authGuard, requireRole } from '../middleware/authGuard.js';
 import { auditRequest } from '../lib/audit.js';
-import { isRef, newRef } from '../lib/docNumber.js';
+import { highestInSeries, isRef, newRef } from '../lib/docNumber.js';
+import { kenyaYear } from './invoices.js';
 
 /**
  * Sync engine (cloud master side).
@@ -39,6 +40,11 @@ async function syncGuard(this: FastifyInstance, req: FastifyRequest, reply: Fast
   const record = await this.prisma.syncToken.findUnique({ where: { jti: c.jti }, select: { id: true, active: true, branchId: true } });
   if (!record || !record.active) return reply.code(403).send({ error: 'This sync token has been revoked.' });
   if (record.branchId !== c.branchId) return reply.code(403).send({ error: 'Sync token does not match its branch.' });
+  // A token reaches every branch only if it was issued as a head-office one: a branch
+  // token can never be read as all-branch, even if its claims were somehow blank.
+  if (record.branchId == null && (c as SyncClaims & { scope?: string }).scope !== 'all') {
+    return reply.code(403).send({ error: 'Sync token does not match its branch.' });
+  }
   await this.prisma.syncToken.update({ where: { id: record.id }, data: { lastUsedAt: new Date() } });
 }
 
@@ -47,7 +53,7 @@ function tokenBranchId(req: FastifyRequest): number | null {
   return c.type === 'branch-sync' ? c.branchId : null;
 }
 
-const EVENT_ENTITIES = ['sale', 'saleVoid', 'stockMovement', 'expense', 'invoice', 'goodsReceipt', 'customerPayment', 'supplierPayment', 'auditLog'] as const;
+const EVENT_ENTITIES = ['sale', 'saleVoid', 'stockMovement', 'expense', 'invoice', 'quotation', 'goodsReceipt', 'customerPayment', 'supplierPayment', 'auditLog'] as const;
 const pushSchema = z.object({
   events: z
     .array(z.object({ entity: z.enum(EVENT_ENTITIES), uuid: z.string().min(1), op: z.enum(['upsert', 'delete']).default('upsert'), data: z.record(z.any()) }))
@@ -57,20 +63,49 @@ const pushSchema = z.object({
 
 type IngestResult = 'applied' | 'updated' | 'duplicate';
 
+/**
+ * The highest numbers the main system holds in a laptop's own series: its SYNC_DOC_CODE
+ * (sent as ?code=) or, for a branch till, its branch code. Read-only counts.
+ */
+async function laptopSeries(prisma: FastifyInstance['prisma'], requested: string | undefined, tokenBranch: number | null): Promise<Record<string, number>> {
+  let code = /^[A-Z]{2,6}$/.test(requested ?? '') ? requested! : null;
+  if (!code && tokenBranch != null) code = (await prisma.branch.findUnique({ where: { id: tokenBranch }, select: { code: true } }))?.code ?? null;
+  if (!code) return {};
+  const year = kenyaYear();
+  const inv = `INV-${year}-${code}-`, dn = `DN-${year}-${code}-`, qtn = `QTN-${year}-${code}-`, grn = `GRN-${code}-`;
+  const [invoices, notes, quotes, receipts] = await Promise.all([
+    prisma.invoice.findMany({ where: { number: { startsWith: inv } }, select: { number: true } }),
+    prisma.invoice.findMany({ where: { deliveryNoteNo: { startsWith: dn } }, select: { deliveryNoteNo: true } }),
+    prisma.quotation.findMany({ where: { number: { startsWith: qtn } }, select: { number: true } }),
+    prisma.goodsReceipt.findMany({ where: { number: { startsWith: grn } }, select: { number: true } }),
+  ]);
+  return {
+    [inv]: highestInSeries(inv, invoices.map((r) => r.number)),
+    [dn]: highestInSeries(dn, notes.map((r) => r.deliveryNoteNo)),
+    [qtn]: highestInSeries(qtn, quotes.map((r) => r.number)),
+    [grn]: highestInSeries(grn, receipts.map((r) => r.number)),
+  };
+}
+
+/** Most rows of one type a single pull returns (see /pull). */
+const PULL_CAP = 50_000;
+
 export async function syncRoutes(app: FastifyInstance) {
   const guard = syncGuard.bind(app);
 
   app.post('/token', { preHandler: [authGuard, requireRole('ADMIN')] }, async (req, reply) => {
-    const body = z.object({ branchId: z.number().int(), label: z.string().trim().min(1).max(80).default('Branch laptop') }).parse(req.body);
-    const branch = await app.prisma.branch.findUnique({ where: { id: body.branchId }, select: { id: true, name: true } });
-    if (!branch) return reply.code(404).send({ error: 'Branch not found' });
+    // branchId null issues a head-office token: the laptop syncs every branch's data.
+    const body = z.object({ branchId: z.number().int().nullable(), label: z.string().trim().min(1).max(80).default('Branch laptop') }).parse(req.body);
+    const found = body.branchId == null ? null : await app.prisma.branch.findUnique({ where: { id: body.branchId }, select: { id: true, name: true } });
+    if (body.branchId != null && !found) return reply.code(404).send({ error: 'Branch not found' });
+    const branch = found ?? { id: null, name: 'Head office (all branches)' };
 
     const jti = randomUUID();
     const record = await app.prisma.syncToken.create({
       data: { jti, branchId: branch.id, label: body.label, createdById: req.user.id },
     });
     const token = app.jwt.sign(
-      { id: -1, role: 'SYNC', branchId: branch.id, type: 'branch-sync' } as unknown as { id: number; role: string; branchId: number | null },
+      { id: -1, role: 'SYNC', branchId: branch.id, type: 'branch-sync', ...(branch.id == null ? { scope: 'all' } : {}) } as unknown as { id: number; role: string; branchId: number | null },
       { expiresIn: '3650d', jti },
     );
     await auditRequest(app.prisma, req, {
@@ -98,7 +133,7 @@ export async function syncRoutes(app: FastifyInstance) {
     });
     await auditRequest(app.prisma, req, {
       entity: 'syncToken', entityId: id, branchId: before.branchId, action: 'REVOKE',
-      details: { branch: before.branch.name, label: before.label },
+      details: { branch: before.branch?.name ?? 'Head office (all branches)', label: before.label },
     });
     return updated;
   });
@@ -126,9 +161,13 @@ export async function syncRoutes(app: FastifyInstance) {
   });
 
   app.get('/pull', { preHandler: guard }, async (req) => {
-    const { since, limit } = req.query as { since?: string; limit?: string };
+    const { since, limit, code } = req.query as { since?: string; limit?: string; code?: string };
     const sinceDate = since ? new Date(since) : undefined;
-    const take = Math.min(Number(limit) || 500, 1000);
+    // Everything changed since the laptop's last pull, in one response. It used to stop at
+    // 500 rows a type while the laptop still moved its cursor past them, so a fresh laptop
+    // (2,000+ products) never received most of the catalogue. The cap is now only a guard;
+    // if any type reaches it the reply says so and the laptop keeps its old cursor.
+    const take = Math.min(Number(limit) || PULL_CAP, PULL_CAP);
     const where = sinceDate ? { updatedAt: { gt: sinceDate } } : {};
     const serverTime = new Date().toISOString();
     const branchId = tokenBranchId(req);
@@ -137,26 +176,31 @@ export async function syncRoutes(app: FastifyInstance) {
       app.prisma.branch.findMany({ where, take, orderBy: { updatedAt: 'asc' } }),
       app.prisma.book.findMany({ where, take, orderBy: { updatedAt: 'asc' } }),
       app.prisma.user.findMany({ where, take, orderBy: { updatedAt: 'asc' }, include: { branch: { select: { uuid: true } } } }),
-      // Stock carries no `updatedAt` — it is derived from movements — so the
-      // branch gets a full snapshot of its own shelves, never another branch's.
-      branchId == null
-        ? Promise.resolve([])
-        : app.prisma.stock.findMany({
-            where: { branchId },
-            orderBy: { id: 'asc' },
-            include: { branch: { select: { uuid: true } }, book: { select: { uuid: true } } },
-          }),
+      // Stock carries no `updatedAt` — it is derived from movements — so a branch
+      // laptop gets a full snapshot of its own shelves, never another branch's, and
+      // a head-office laptop gets every branch's.
+      app.prisma.stock.findMany({
+        where: branchId == null ? {} : { branchId },
+        orderBy: { id: 'asc' },
+        include: { branch: { select: { uuid: true } }, book: { select: { uuid: true } } },
+      }),
       app.prisma.customer.findMany({ where, take, orderBy: { updatedAt: 'asc' } }),
       app.prisma.supplier.findMany({ where, take, orderBy: { updatedAt: 'asc' } }),
       // Permission exceptions for this branch's people, whole every time: the table is
       // tiny, and an expiry or a removal must reach the laptop as surely as a grant.
-      branchId == null
-        ? Promise.resolve([])
-        : app.prisma.userPermission.findMany({ where: { user: { branchId } }, include: { user: { select: { uuid: true } } } }),
+      app.prisma.userPermission.findMany({ where: branchId == null ? {} : { user: { branchId } }, include: { user: { select: { uuid: true } } } }),
     ]);
+
+    const complete = [branches, books, users, customers, suppliers].every((rows) => rows.length < take);
+    const series = await laptopSeries(app.prisma, code, branchId);
+    if (!complete) req.log.warn({ take }, 'sync pull hit its row cap; the laptop will not advance its cursor');
 
     return {
       serverTime,
+      /** False when a type reached the cap: the laptop must not move its cursor to serverTime. */
+      complete,
+      /** Highest numbers already used in this laptop's own series, so a rebuilt laptop continues above them. */
+      series,
       entities: {
         branch: branches.map((b) => ({ uuid: b.uuid, name: b.name, code: b.code, location: b.location, createdAt: b.createdAt, updatedAt: b.updatedAt, deletedAt: b.deletedAt })),
         book: books.map((b) => ({
@@ -210,6 +254,7 @@ async function ingestEvent(tx: Tx, entity: (typeof EVENT_ENTITIES)[number], uuid
   if (entity === 'saleVoid') return ingestSaleVoid(tx, data, allowed);
   if (entity === 'stockMovement') return ingestMovement(tx, uuid, data, allowed);
   if (entity === 'invoice') return ingestInvoice(tx, uuid, data, allowed);
+  if (entity === 'quotation') return ingestQuotation(tx, uuid, data, allowed);
   if (entity === 'goodsReceipt') return ingestGoodsReceipt(tx, uuid, data, allowed);
   if (entity === 'customerPayment') return ingestCustomerPayment(tx, uuid, data, allowed);
   if (entity === 'supplierPayment') return ingestSupplierPayment(tx, uuid, data, allowed);
@@ -394,6 +439,89 @@ async function ingestInvoice(tx: Tx, uuid: string, data: Record<string, any>, al
       },
     });
   }
+  return existing ? 'updated' : 'applied';
+}
+
+/** What a laptop sends for a quotation (see queueQuotation). Checked so bad data is a clear error, not a crash. */
+const quotationEvent = z.object({
+  number: z.string().min(1).max(60),
+  ref: z.string().nullish(),
+  branchUuid: z.string().nullish(),
+  customerUuid: z.string().min(1),
+  status: z.enum(['DRAFT', 'SENT', 'ACCEPTED', 'DECLINED']).catch('DRAFT'),
+  priceTier: z.enum(['RETAIL', 'WHOLESALE', 'SCHOOL']).catch('SCHOOL'),
+  issueDate: z.coerce.date().optional(),
+  validDays: z.number().int().min(1).max(365).catch(30),
+  notes: z.string().max(2000).nullish(),
+  createdAt: z.coerce.date().optional(),
+  deletedAt: z.coerce.date().nullish(),
+  items: z.array(z.object({
+    uuid: z.string().min(1),
+    bookUuid: z.string().nullish(),
+    description: z.string().min(1).max(190),
+    unit: z.string().min(1).max(40).catch('Piece'),
+    quantity: z.number().nonnegative().max(1_000_000),
+    unitPrice: z.number().nonnegative().max(100_000_000),
+    sortOrder: z.number().int().optional(),
+  })).max(2000),
+});
+
+/**
+ * A quotation made on a laptop: upserted by uuid with its lines replaced, like an invoice.
+ * No VAT, as on the main system; line totals are worked out here as quantity × price
+ * (the same sum the main system's quotation pricing does).
+ */
+async function ingestQuotation(tx: Tx, uuid: string, raw: Record<string, any>, allowed: number | null): Promise<IngestResult> {
+  const parsed = quotationEvent.safeParse(raw);
+  if (!parsed.success) throw new Error(`Invalid quotation: ${parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')}`);
+  const data = parsed.data;
+  const branchId = data.branchUuid ? await idByUuid(tx, 'branch', data.branchUuid) : null;
+  if (data.branchUuid && branchId == null) throw new Error('Unknown branchUuid');
+  if (allowed != null && branchId !== allowed) throw new Error('Event branch does not match token branch');
+  const existing = await tx.quotation.findUnique({ where: { uuid }, select: { id: true, ref: true, branchId: true } });
+  if (allowed != null && existing && existing.branchId !== allowed) throw new Error('Quotation belongs to another branch');
+  const customerId = await idByUuid(tx, 'customer', data.customerUuid);
+  if (customerId == null) throw new Error('Unknown customerUuid');
+
+  const lines = [];
+  for (const [i, it] of data.items.entries()) {
+    const bookId = it.bookUuid ? await idByUuid(tx, 'book', it.bookUuid) : null;
+    const total = Math.round((it.quantity * it.unitPrice + Number.EPSILON) * 100) / 100;
+    if (total > 9_000_000_000) throw new Error('Invalid quotation: a line total is too large');
+    lines.push({
+      uuid: it.uuid, bookId, description: it.description, unit: it.unit,
+      quantity: it.quantity, unitPrice: it.unitPrice, vatRate: 0, netAmount: total, vatAmount: 0, total, sortOrder: it.sortOrder ?? i,
+    });
+  }
+  const total = Math.round((lines.reduce((t, l) => t + l.total, 0) + Number.EPSILON) * 100) / 100;
+  const fields = {
+    number: data.number,
+    customerId,
+    branchId,
+    status: data.status,
+    priceTier: data.priceTier,
+    issueDate: data.issueDate,
+    validDays: data.validDays,
+    notes: data.notes ?? null,
+    chargeVat: false,
+    vatMode: 'EXCLUSIVE' as const,
+    subtotal: total,
+    vatTotal: 0,
+    total,
+    deletedAt: data.deletedAt ?? null,
+  };
+  // The link code never changes once set here; otherwise the laptop's if free, else a new one.
+  let ref: string | null = existing?.ref ?? null;
+  if (!ref && isRef(data.ref)) {
+    const holder = await tx.quotation.findUnique({ where: { ref: data.ref }, select: { uuid: true } });
+    if (!holder || holder.uuid === uuid) ref = data.ref;
+  }
+  ref = ref ?? newRef();
+  const q = existing
+    ? await tx.quotation.update({ where: { id: existing.id }, data: { ...fields, ref } })
+    : await tx.quotation.create({ data: { uuid, ...fields, ref, createdAt: data.createdAt } });
+  await tx.quotationItem.deleteMany({ where: { quotationId: q.id } });
+  for (const l of lines) await tx.quotationItem.create({ data: { ...l, quotationId: q.id } });
   return existing ? 'updated' : 'applied';
 }
 

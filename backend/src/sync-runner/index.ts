@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
 import { pushOutbox, pullMaster } from './runner.js';
+import { isHeadOfficeToken, LAPTOP_DOC_CODE } from '../lib/docNumber.js';
 
 /** Branch sync daemon. Env: CLOUD_URL, SYNC_TOKEN, BRANCH_DATABASE_URL, SYNC_LOOP=1, SYNC_INTERVAL_MS. */
 const CLOUD = process.env.CLOUD_URL ?? 'http://127.0.0.1:4000';
@@ -20,6 +21,11 @@ async function cycle(branch: PrismaClient) {
 
 async function main() {
   if (!TOKEN) throw new Error('SYNC_TOKEN is required');
+  // A head-office laptop without its own number code would mint numbers that clash with a
+  // till's; refuse to sync at all until it is set, so the mistake shows at install time.
+  if (isHeadOfficeToken(TOKEN) && !LAPTOP_DOC_CODE) {
+    throw new Error('Head-office token but no SYNC_DOC_CODE: add SYNC_DOC_CODE=ADM to backend/.env, then restart the services.');
+  }
   const branch = new PrismaClient(BRANCH_URL ? { datasources: { db: { url: BRANCH_URL } } } : undefined);
   try {
     do {

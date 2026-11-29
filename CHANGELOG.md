@@ -3,6 +3,33 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-11-29 — Head-office (admin) laptop; laptops receive the whole catalogue
+
+### Head-office laptop
+- **Administration → Branch sync** can issue a **Head office (all branches)** token for
+  one admin laptop. Offline it keeps every branch's products, prices, customers,
+  suppliers and stock, and can raise invoices, quotations, payments, expenses and goods
+  receipts for any branch; they upload when it is back online. It holds no history:
+  use the live site for past records.
+- Its documents carry its own code (`SYNC_DOC_CODE=ADM`): INV-2026-ADM-0001,
+  QTN-2026-ADM-0001, GRN-ADM-0001, so they never clash with a till or the live site.
+  Without the code (or with a branch's code) it refuses to number documents or sync.
+- Quotations made on any laptop now upload to the live site (QTN-2026-KAP-0001 on the
+  Kapsabet till).
+- `reset-branch-data.ps1 -DiscardUnsent` rebuilds a laptop while dropping unsent
+  pilot/test data, after listing it and asking you to type DISCARD.
+- Steps to convert the pilot "Admin Laptop" (a Kapsabet till): docs/BRANCH-INSTALL.md.
+
+### Fixes
+- A laptop's sync stopped at the first 500 products and then counted itself up to date,
+  so a new laptop never received most of the catalogue (2,111 products) or their stock,
+  and a bulk price change over 500 products only partly reached the tills. Each sync now
+  receives everything that changed.
+- A laptop rebuilt with an empty database started its document numbers again at 0001,
+  repeating numbers the live site already had, so those documents could never upload.
+  Each sync now tells the laptop the highest number used in its own series, and it
+  continues above it.
+
 ## 2026-11-24 (later) — Quotations without VAT; bolder school name on invoices
 
 - Quotations carry no VAT: the New quotation form has no VAT box or VAT % column, the

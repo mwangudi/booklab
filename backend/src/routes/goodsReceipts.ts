@@ -4,8 +4,8 @@ import { authGuard, requireRole, branchScope, enforceWriteBranch, isAdmin, ownsB
 import { requireCapability } from '../middleware/permissions.js';
 import type { GoodsReceiptStatus } from '../lib/enums.js';
 import { auditRequest, diff } from '../lib/audit.js';
-import { recordMovement, queueGoodsReceipt, queueSupplierPayment } from '../lib/outbox.js';
-import { HEAD_OFFICE_CODE, idFromParam, newRef, nextInSeries, seriesStem } from '../lib/docNumber.js';
+import { SYNC_ROLE, recordMovement, queueGoodsReceipt, queueSupplierPayment } from '../lib/outbox.js';
+import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries, seriesStem } from '../lib/docNumber.js';
 
 const supplierSchema = z.object({
   name: z.string().min(1).max(160),
@@ -126,11 +126,13 @@ export async function goodsReceiptRoutes(app: FastifyInstance) {
   /* ---------------------------------------------------- goods receipts */
 
   async function nextNumber(branchId: number | null): Promise<string> {
-    const b = branchId == null ? null : await app.prisma.branch.findUnique({ where: { id: branchId }, select: { code: true } });
-    const code = b?.code ?? HEAD_OFFICE_CODE;
+    await assertLaptopNumbering(app.prisma);
+    // A laptop with its own code (the head-office one) numbers all its receipts in that series.
+    const b = branchId == null || (SYNC_ROLE === 'branch' && LAPTOP_DOC_CODE) ? null : await app.prisma.branch.findUnique({ where: { id: branchId }, select: { code: true } });
+    const code = (SYNC_ROLE === 'branch' ? LAPTOP_DOC_CODE : null) ?? b?.code ?? HEAD_OFFICE_CODE;
     const stem = seriesStem('GRN', code);
     const rows = await app.prisma.goodsReceipt.findMany({ where: { number: { startsWith: stem } }, select: { number: true } });
-    return nextInSeries('GRN', code, rows.map((r) => r.number));
+    return nextInSeries('GRN', code, [...rows.map((r) => r.number), ...(await cloudSeriesFloor(app.prisma, stem))]);
   }
 
   app.get('/', { preHandler: requireCapability('goods.receive') }, async (req, reply) => {

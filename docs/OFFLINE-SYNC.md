@@ -31,11 +31,11 @@ Branch desktop (offline)                     Cloud (master)
 | Entity | Direction | How |
 |--------|-----------|-----|
 | Sale, StockMovement, Expense | branch → cloud | outbox → `POST /api/sync/push`, idempotent by uuid |
-| Invoice (+ items), GoodsReceipt (+ items) | branch → cloud | upserted by uuid; lines replaced wholesale |
+| Invoice (+ items), Quotation (+ items), GoodsReceipt (+ items) | branch → cloud | upserted by uuid; lines replaced wholesale |
 | CustomerPayment, SupplierPayment | branch → cloud | idempotent by uuid |
 | AuditLog | branch → cloud | append-only, idempotent by uuid |
 | Book, Branch, User, Customer, Supplier | cloud → branch | `GET /api/sync/pull?since=`, upsert by uuid |
-| Stock on-hand | cloud → branch (snapshot) | full snapshot of **that branch only**; see below |
+| Stock on-hand | cloud → branch (snapshot) | full snapshot of **that branch only** (every branch for a head-office laptop); see below |
 
 ### Why documents are upserted, not append-only
 A sale is final the moment it is rung up, so it is written once and any repeat is
@@ -58,6 +58,25 @@ so what it mints while offline can never collide with the cloud's series. Goods
 receipts stay per branch, `GRN-KAP-0007`. Each sequence is read back from the
 numbers already issued with that stem; two cloud saves racing for the same invoice
 number retry with the next one.
+
+### Pull completeness
+`/api/sync/pull` returns every row changed since the laptop's cursor in one response
+(a guard caps each type at 50,000 rows) and says `complete: true`. The runner moves its
+cursor to the reply's `serverTime` only when the reply is complete. Until November 2026
+the pull stopped at 500 rows a type while the cursor still advanced, so a fresh laptop
+received only the first 500 products; a laptop installed before then should be reset
+(`reset-branch-data.ps1`) to fill the gap.
+
+### Numbers after a rebuild
+A laptop numbers from what its own database holds, so a rebuilt (empty) laptop would
+start its series again at 0001 and repeat numbers the cloud already has; those documents
+would then fail to upload on the unique number. Each pull therefore returns `series`: the
+highest number the cloud holds in the laptop's own series (`INV-<year>-<code>-`,
+`DN-…`, `QTN-…`, `GRN-<code>-`, where the code is `SYNC_DOC_CODE`, sent as `?code=`, or the
+token's branch code). The runner keeps them in `SyncState` rows `series:<stem>`, and
+numbering continues above the higher of the local and the cloud's figure. A laptop still
+needs one successful sync after a rebuild before it numbers documents — the reset script
+already waits for that first pull.
 
 ### Why stock is a snapshot, not a cursor
 `Stock` is a derived table with no `uuid` or `updatedAt`, so it cannot be pulled
@@ -115,6 +134,15 @@ These have **no `uuid`**, so they cannot travel between branch and cloud:
 None of these need to run at a branch: payroll is head-office work, and M-Pesa
 cannot work offline anyway because it needs Safaricom. **During an outage a till
 takes cash only.**
+
+## Head-office laptop
+A sync token issued for **Head office (all branches)** has no branch (`SyncToken.branchId`
+null, and the JWT carries `scope: "all"`; the guard refuses a branch-less token without
+it). Such a laptop pulls every branch's stock and every user's permissions, and may push
+documents for any branch, as an admin's own token already could. It still pulls no
+history. Its numbers carry `SYNC_DOC_CODE` (e.g. `ADM`) instead of a branch code, so a
+Kapsabet invoice raised on it is `INV-2026-ADM-0001`, never colliding with the Kapsabet
+till's `INV-2026-KAP-…`. Install and conversion steps: [BRANCH-INSTALL.md](BRANCH-INSTALL.md).
 
 ## Revoking a branch
 A branch token lasts ten years, so possession alone is not enough. Each one is
