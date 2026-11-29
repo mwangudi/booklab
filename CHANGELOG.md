@@ -3,6 +3,33 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-11-29 (later) — Sign-out after inactivity; laptops update themselves
+
+### Sign-out after inactivity
+- After 15 minutes with no mouse, keyboard or touch, a warning counts down for 60 seconds
+  (**Stay signed in**, or Escape, keeps you in). Then you are signed out and the login
+  page says why. Working in one tab keeps the other tabs signed in; a laptop that slept
+  past the limit signs out when it wakes. While the till has no internet the sign-out
+  waits until the connection is back, because a live-site till could not sign in again
+  offline.
+
+### Laptops update themselves
+- `update-branch.ps1 -Schedule` switches on automatic updates: every night at 03:20, or
+  shortly after start-up if the laptop was off, as SYSTEM with nobody at the machine.
+  New installs switch it on automatically. Each unattended run is logged in
+  `backend\logs\update.log`.
+- Every step is now checked: a failed download, build or database step rolls back to the
+  previous code and database instead of being reported as a success. An update cut off
+  part-way (power cut) is undone by the next run. Old backups are pruned first.
+
+### Fixes
+- The laptop scripts looked for the database at `backend\branch.db`; it is
+  `backend\prisma\branch.db`. Updates were not really backing it up, and
+  `reset-branch-data.ps1` did not really rebuild it.
+- `reset-branch-data.ps1`'s "anything unsent?" check could not run and counted as
+  "nothing pending", so it could have wiped unsent sales without asking. It now refuses
+  whenever the check fails. (The live site holds no pilot data from the admin laptop.)
+
 ## 2026-11-29 — Head-office (admin) laptop; laptops receive the whole catalogue
 
 ### Head-office laptop

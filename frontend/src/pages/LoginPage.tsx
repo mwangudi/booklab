@@ -6,6 +6,7 @@ import { setAuthUser, useAuth } from '../lib/auth';
 import { cn } from '../lib/utils';
 import { FALLBACK_SLIDE, slideImageUrl, type PromoSlide } from '../lib/promo';
 import type { LoginResponse } from '../types';
+import { IDLE_FLAG_KEY } from '../lib/idleLogout';
 
 /** One picture in the login carousel. */
 interface Slide {
@@ -209,6 +210,21 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [promo, setPromo] = useState<PromoSlide[]>([]);
+  // Set by the inactivity sign-out; shown once, then forgotten.
+  const [idleNotice] = useState(() => {
+    try {
+      return sessionStorage.getItem(IDLE_FLAG_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem(IDLE_FLAG_KEY);
+    } catch {
+      /* nothing to forget */
+    }
+  }, []);
 
   // Return to the page that sent us here — the installed app starts at /app, which
   // then picks the dashboard or the till for the person who signed in.
@@ -294,6 +310,11 @@ export default function LoginPage() {
           <p className="mt-1.5 text-sm text-muted-foreground">Sign in with your username or email to continue.</p>
 
           <form onSubmit={submit} noValidate className="mt-8 space-y-5">
+            {idleNotice && !error && (
+              <div role="status" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                You were signed out because Booklab wasn’t used for a while. Sign in again to continue.
+              </div>
+            )}
             {error && (
               <div role="alert" className="rounded-xl border border-[#9b2626]/20 bg-[#fdf0f0] px-4 py-3 text-sm text-[#9b2626]">
                 {error}

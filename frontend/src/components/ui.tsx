@@ -286,7 +286,8 @@ export const Modal = ({
   useEffect(() => {
     if (!open) return;
     const before = document.activeElement as HTMLElement | null;
-    panelRef.current?.focus();
+    // Keep focus on a control that asked for it (autoFocus), otherwise focus the dialog itself.
+    if (!panelRef.current?.contains(document.activeElement)) panelRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented) closeRef.current();
     };

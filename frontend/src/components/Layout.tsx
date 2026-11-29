@@ -34,6 +34,8 @@ import { logout, useAuth, type AuthUser, type Role } from '../lib/auth';
 import { useRefreshCapabilities, userCan, type Capability } from '../lib/permissions';
 import { cn } from '../lib/utils';
 import { ConnectionBar } from './ConnectionBar';
+import { Button, Modal } from './ui';
+import { IDLE_FLAG_KEY, useIdleLogout } from '../lib/idleLogout';
 
 interface NavItem {
   to: string;
@@ -286,6 +288,32 @@ export default function Layout() {
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  // Sign out after a spell of inactivity, so an unattended screen isn't left open.
+  const { secondsLeft, stayActive } = useIdleLogout(() => {
+    try {
+      sessionStorage.setItem(IDLE_FLAG_KEY, '1');
+    } catch {
+      /* the login page just won't explain why */
+    }
+    logout();
+    // No return address: the next person to sign in may be someone else.
+    navigate('/login', { replace: true });
+  });
+
+  // While the warning is up, Escape means "stay signed in" and nothing else: without this it
+  // would also close any dialog open underneath and lose what was typed in it.
+  useEffect(() => {
+    if (secondsLeft === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      stayActive();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [secondsLeft !== null, stayActive]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Close the drawer whenever the route changes.
   useEffect(() => setMobileOpen(false), [location.pathname]);
 
@@ -381,6 +409,29 @@ export default function Layout() {
           <Outlet />
         </main>
       </div>
+
+      <Modal
+        open={secondsLeft !== null}
+        onClose={stayActive}
+        title="Are you still there?"
+        footer={
+          <Button onClick={stayActive} autoFocus>
+            Stay signed in
+          </Button>
+        }
+      >
+        <p className="text-sm text-foreground" role="timer" aria-live="polite">
+          {secondsLeft === 0 ? (
+            <>You haven’t used Booklab for a while. You’ll be signed out when the connection returns.</>
+          ) : (
+            <>
+              You haven’t used Booklab for a while. For security you’ll be signed out in{' '}
+              <span className="font-semibold tabular-nums">{secondsLeft}</span> second{secondsLeft === 1 ? '' : 's'}.
+            </>
+          )}
+        </p>
+        <p className="mt-2 text-xs text-muted-foreground">Anything not yet saved on this page will be lost.</p>
+      </Modal>
 
       {/* Mobile bottom bar — the three things staff use all day, plus the full menu. */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-border bg-card/95 backdrop-blur pb-[env(safe-area-inset-bottom)]">

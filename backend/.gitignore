@@ -14,3 +14,7 @@ dist/
 prisma/*.db
 prisma/*.db-journal
 prisma/dev.db*
+
+# Branch laptop runtime files
+prisma/branch.db*
+update-in-progress.txt*

@@ -113,5 +113,10 @@ if ($bad) {
     exit 1
 }
 
+# Keep the code up to date by itself from now on (nightly; rolls back if an update fails).
+# A problem here must not undo an install that has already worked, so it only warns.
+try { & (Join-Path $PSScriptRoot 'update-branch.ps1') -Schedule }
+catch { Write-Host "Automatic updates were not switched on: $($_.Exception.Message). Run .\update-branch.ps1 -Schedule later." -ForegroundColor Yellow }
+
 Write-Host "`nInstalled and started. Open http://127.0.0.1:4000 in a kiosk browser for the POS." -ForegroundColor Green
 Write-Host "Logs: $backend\logs" -ForegroundColor Green

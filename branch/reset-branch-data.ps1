@@ -21,7 +21,8 @@ $root = (Resolve-Path "$PSScriptRoot/..").Path
 $backend = Join-Path $root 'backend'
 $frontend = Join-Path $root 'frontend'
 $services = @('BookshopBranchApi', 'BookshopBranchSync')
-$dbPath = Join-Path $backend 'branch.db'
+. (Join-Path $PSScriptRoot 'branch-common.ps1')
+$dbPath = Get-BranchDbPath $backend
 
 $admin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()
          ).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -35,24 +36,32 @@ if (-not (Test-Path "$backend\.env")) {
     exit 1
 }
 
+Write-Host "Database: $dbPath" -ForegroundColor Cyan
+if (-not (Test-Path $dbPath)) {
+    Write-Host '  (not there yet - nothing to check or keep)' -ForegroundColor Yellow
+}
+
 # --- anything unsent? then stop -------------------------------------------
 if (Test-Path $dbPath) {
     Write-Host 'Checking for sales this till has not sent yet...' -ForegroundColor Cyan
     Push-Location $backend
     try {
-        $pending = & node -e "
+        # Single-quoted here-string: PowerShell must not touch the $ in the JavaScript.
+        $js = @'
 const { PrismaClient } = require('@prisma/client');
 const db = new PrismaClient();
 db.outbox.count({ where: { syncedAt: null } })
-  .then(n => { console.log(n); return db.\$disconnect(); })
+  .then(n => { console.log(n); return db.$disconnect(); })
   .catch(() => { console.log('unknown'); process.exit(0); });
-" 2>$null
+'@
+        $pending = & node -e $js 2>$null
     }
     catch { $pending = 'unknown' }
     finally { Pop-Location }
 
     $pending = ("$pending").Trim()
-    if ($pending -eq 'unknown') {
+    # Anything but a plain number means the check did not work: never treat that as "nothing pending".
+    if ($pending -notmatch '^\d+$') {
         Write-Host "Could not read the outbox. Not wiping - check the till manually." -ForegroundColor Red
         exit 1
     }
@@ -83,9 +92,9 @@ foreach ($s in $services) {
 if (Test-Path $dbPath) {
     $bak = "$dbPath.$(Get-Date -Format 'yyyyMMdd-HHmmss').bak"
     Move-Item $dbPath $bak -Force
-    Write-Host "  old database kept as $(Split-Path $bak -Leaf)" -ForegroundColor Yellow
+    Write-Host "  old database kept as $bak" -ForegroundColor Yellow
 }
-Get-ChildItem $backend -Filter 'branch.db-*' -ErrorAction SilentlyContinue | Remove-Item -Force
+Get-ChildItem (Split-Path $dbPath) -Filter "$(Split-Path $dbPath -Leaf)-*" -ErrorAction SilentlyContinue | Remove-Item -Force
 
 Write-Host 'Rebuilding an empty database and the app...' -ForegroundColor Cyan
 Push-Location $backend
@@ -111,11 +120,13 @@ for ($i = 0; $i -lt 20 -and $books -eq 0; $i++) {
     Start-Sleep -Seconds 6
     Push-Location $backend
     try {
-        $books = [int](& node -e "
+        $js = @'
 const { PrismaClient } = require('@prisma/client');
 const db = new PrismaClient();
-db.book.count().then(n => { console.log(n); return db.\$disconnect(); }).catch(() => console.log(0));
-" 2>$null).Trim()
+db.book.count().then(n => { console.log(n); return db.$disconnect(); }).catch(() => console.log(0));
+'@
+        $out = ("$(& node -e $js 2>$null)").Trim()
+        $books = if ($out -match '^\d+$') { [int]$out } else { 0 }
     }
     catch { $books = 0 }
     finally { Pop-Location }

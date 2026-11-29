@@ -186,17 +186,51 @@ actually answers on `/health`. If it does not — or a service fails to start �
 puts the previous commit and database back and restarts. It keeps the last five
 database backups.
 
-To have it run by itself, once, elevated:
+### Automatic updates (no one at the machine)
+
+New installs get this automatically: `install-services.ps1` ends by switching it on.
+On a till or laptop installed before 29 Nov 2026, do this **once**, in an elevated
+PowerShell. The first line brings in the new updater; the second switches it on:
 
 ```powershell
+cd C:\booklab\branch
+.\update-branch.ps1
 .\update-branch.ps1 -Schedule
 ```
 
-That registers a nightly task at **03:20** — after closing, well before opening,
-so a bad update rolls itself back with nobody trading. Scheduling is opt-in on
-purpose: an unattended rebuild that fails at 8am is a till that cannot sell.
-Leaving it manual and running `-Check` when you want is a perfectly reasonable
-choice for one or two branches.
+`-Schedule` only registers the task; it does not update anything itself.
+
+That first `.\update-branch.ps1` still runs the old updater, which backs up the wrong file
+(it looked for `backend\branch.db`; the database is `backend\prisma\branch.db`). Copy
+`backend\prisma\branch.db` somewhere safe first if the machine holds unsent sales.
+
+From then on every code change pushed to `develop` reaches the machine by itself:
+
+- The update runs at **03:20** each night, after closing. If the laptop was switched off
+  then, it runs once, a few minutes after the laptop is next turned on. The till is
+  unavailable for those few minutes while it rebuilds.
+- It runs as SYSTEM, needs no password and no one at the keyboard, and works on battery.
+  With no network it waits for one; if GitHub still can't be reached it changes nothing.
+- If an update fails, or the till does not answer afterwards, it puts the previous code
+  and database back by itself, so the till keeps working on the old version. An update
+  cut off part-way (power cut) is undone by the next run.
+- SYSTEM must find git (2.31 or later) and Node.js on the machine-wide PATH. The standard
+  installers do this; a per-user Node install (nvm) does not. `update.log` says if either
+  is missing.
+- A browser window left open on the till notices the new version within an hour and
+  offers **Reload**. It never reloads by itself in the middle of a sale.
+- Each run is logged in `C:\booklab\backend\logs\update.log`.
+
+Check it is switched on: `Get-ScheduledTask BookshopBranchUpdate` (State `Ready`).
+To see when it last ran and whether it worked:
+`Get-ScheduledTaskInfo BookshopBranchUpdate` (`LastTaskResult` 0 means success), then
+read `update.log`.
+
+Once automatic updates are on, don't edit files or run `git pull` by hand on that
+machine. A local change makes every update fail and roll back, so the machine stays on
+its old version (the log says why).
+
+Turn it off: `Unregister-ScheduledTask BookshopBranchUpdate -Confirm:$false`.
 
 If a code update ever needs a database change, the updater handles it — the
 manual equivalent is:
@@ -294,7 +328,7 @@ reached the main system:
    .\reset-branch-data.ps1 -DiscardUnsent
    ```
    It lists anything unsent and asks you to type `DISCARD`; with nothing unsent
-   it just carries on. The old database is kept as a `branch.db.<date>.bak`. It
+   it just carries on. The old database is kept as `backend\prisma\branch.db.<date>.bak`. It
    then waits for the first pull; the product count it reports should match the
    main system.
 6. **Check it**: open `http://127.0.0.1:4000`, sign in as an admin, and confirm:

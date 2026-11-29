@@ -134,7 +134,7 @@ cd C:\booklab\branch
 
 - If anything is unsent, it lists it and asks you to type `DISCARD`. That is the pilot
   data. **Confirm with the owner, then type `DISCARD`.**
-- It keeps the old database as `backend\branch.db.<date>.bak`, builds an empty one, starts
+- It keeps the old database as `backend\prisma\branch.db.<date>.bak`, builds an empty one, starts
   the services and waits for the first download.
 
 **Check:** it ends with `Done: <n> products`, and `<n>` is about **2,111**, the size of the
@@ -156,9 +156,25 @@ live catalogue.
    ```
    Both should be `Running`.
 
-Done. From now on the laptop syncs every minute in the background. To update its code
-later, run `.\update-branch.ps1` in an elevated PowerShell, or `.\update-branch.ps1 -Check`
-to see whether an update is waiting.
+Done. From now on the laptop syncs every minute in the background.
+
+### 8. Switch on automatic code updates (elevated PowerShell, once)
+
+```powershell
+cd C:\booklab\branch
+.\update-branch.ps1
+.\update-branch.ps1 -Schedule
+```
+
+The first line brings in the newest updater; the second switches automatic updates on
+(it registers a task and changes nothing else). After this, new versions install themselves at 03:20, or a few minutes after start-up if
+the laptop was off overnight. A failed update rolls itself back. Nobody needs to run
+`git pull` or reinstall again. Details: "Automatic updates" in
+[BRANCH-INSTALL.md](BRANCH-INSTALL.md).
+
+**Check:** `Get-ScheduledTask BookshopBranchUpdate` shows State `Ready`.
+
+From now on, don't run `git pull` or edit files by hand on this laptop.
 
 ---
 
