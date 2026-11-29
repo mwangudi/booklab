@@ -84,6 +84,17 @@ export default function InvoiceEditorPage() {
   // A delivered invoice stays open until it is paid: customers keep collecting against
   // it, and whatever is added leaves the shelf when it is saved.
   const delivered = invoice?.status === 'DELIVERED';
+  // The number carries the year of the invoice date (an old invoice keyed in now is INV-2025-…).
+  const dateYear = /^\d{4}-/.test(issueDate) ? issueDate.slice(0, 4) : null;
+  const numberYearHint = !dateYear
+    ? undefined
+    : !isEdit
+      ? dateYear !== String(new Date().getFullYear())
+        ? `It will be numbered in the ${dateYear} series (INV-${dateYear}-…).`
+        : undefined
+      : invoice?.status === 'DRAFT' && invoice.number && !invoice.number.startsWith(`INV-${dateYear}-`)
+        ? `Saving moves it to the ${dateYear} series (INV-${dateYear}-…).`
+        : undefined;
   const readOnly =
     !!invoice && (invoice.status === 'PAID' || invoice.status === 'CANCELLED' || (delivered && !can('invoice.deliver')));
   // Who the invoice is for and how it is priced are fixed once goods have gone out.
@@ -450,7 +461,7 @@ export default function InvoiceEditorPage() {
               disabled={termsLocked}
             />
           </FormField>
-          <FormField label="Invoice date">
+          <FormField label="Invoice date" hint={numberYearHint}>
             <Input type="date" value={issueDate} onChange={(e) => setIssueDate(e.target.value)} disabled={readOnly} />
           </FormField>
           <FormField label="Due date">

@@ -72,19 +72,26 @@ async function laptopSeries(prisma: FastifyInstance['prisma'], requested: string
   if (!code && tokenBranch != null) code = (await prisma.branch.findUnique({ where: { id: tokenBranch }, select: { code: true } }))?.code ?? null;
   if (!code) return {};
   const year = kenyaYear();
-  const inv = `INV-${year}-${code}-`, dn = `DN-${year}-${code}-`, qtn = `QTN-${year}-${code}-`, grn = `GRN-${code}-`;
+  // Invoices and delivery notes carry the year of the invoice date, so an old invoice keyed in
+  // on the laptop lands in an earlier year's series: report every year, not just this one.
   const [invoices, notes, quotes, receipts] = await Promise.all([
-    prisma.invoice.findMany({ where: { number: { startsWith: inv } }, select: { number: true } }),
-    prisma.invoice.findMany({ where: { deliveryNoteNo: { startsWith: dn } }, select: { deliveryNoteNo: true } }),
-    prisma.quotation.findMany({ where: { number: { startsWith: qtn } }, select: { number: true } }),
-    prisma.goodsReceipt.findMany({ where: { number: { startsWith: grn } }, select: { number: true } }),
+    prisma.invoice.findMany({ where: { number: { startsWith: 'INV-', contains: `-${code}-` } }, select: { number: true } }),
+    prisma.invoice.findMany({ where: { deliveryNoteNo: { startsWith: 'DN-', contains: `-${code}-` } }, select: { deliveryNoteNo: true } }),
+    prisma.quotation.findMany({ where: { number: { startsWith: `QTN-${year}-${code}-` } }, select: { number: true } }),
+    prisma.goodsReceipt.findMany({ where: { number: { startsWith: `GRN-${code}-` } }, select: { number: true } }),
   ]);
-  return {
-    [inv]: highestInSeries(inv, invoices.map((r) => r.number)),
-    [dn]: highestInSeries(dn, notes.map((r) => r.deliveryNoteNo)),
-    [qtn]: highestInSeries(qtn, quotes.map((r) => r.number)),
-    [grn]: highestInSeries(grn, receipts.map((r) => r.number)),
+  const series: Record<string, number> = {
+    [`INV-${year}-${code}-`]: 0,
+    [`DN-${year}-${code}-`]: 0,
+    [`QTN-${year}-${code}-`]: highestInSeries(`QTN-${year}-${code}-`, quotes.map((r) => r.number)),
+    [`GRN-${code}-`]: highestInSeries(`GRN-${code}-`, receipts.map((r) => r.number)),
   };
+  const pattern = new RegExp(`^((?:INV|DN)-\\d{4}-${code}-)(\\d+)$`);
+  for (const no of [...invoices.map((r) => r.number), ...notes.map((r) => r.deliveryNoteNo)]) {
+    const m = no ? pattern.exec(no) : null;
+    if (m) series[m[1]] = Math.max(series[m[1]] ?? 0, Number(m[2]));
+  }
+  return series;
 }
 
 /** Most rows of one type a single pull returns (see /pull). */

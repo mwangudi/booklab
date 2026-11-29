@@ -49,7 +49,7 @@ const invoiceSchema = z.object({
   priceTier: z.enum(['RETAIL', 'WHOLESALE', 'SCHOOL']).default('SCHOOL'),
   chargeVat: z.boolean().optional(),
   vatMode: z.enum(['EXCLUSIVE', 'INCLUSIVE']).optional(),
-  issueDate: z.string().optional(),
+  issueDate: z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'Enter a valid invoice date.').optional(),
   dueDate: z.string().nullable().optional(),
   deliveryNoteNo: z.string().max(40).nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
@@ -75,7 +75,9 @@ const isNumberClash = (e: unknown) => {
 };
 
 /** The calendar year in Kenya, whatever the server clock's own timezone. */
-export const kenyaYear = () => new Intl.DateTimeFormat('en-KE', { timeZone: 'Africa/Nairobi', year: 'numeric' }).format(new Date());
+/** The year in Kenya at a moment (now by default). An invoice's number carries the year of its date. */
+export const kenyaYear = (at: Date = new Date()) =>
+  new Intl.DateTimeFormat('en-KE', { timeZone: 'Africa/Nairobi', year: 'numeric' }).format(at);
 
 /**
  * Run a create that mints an invoice number, taking the next free one if saves race.
@@ -328,8 +330,9 @@ export async function invoiceRoutes(app: FastifyInstance) {
    * INV-2026-KAP-0007 — so what it mints can never collide with the main system's.
    * Numbers issued before this scheme (INV-LUA-0001) are left as they are.
    */
-  async function nextNumber(prefix: 'INV' | 'DN', branchId: number | null): Promise<string> {
-    const year = kenyaYear();
+  /** Next number in the series for the year of `at` (the invoice date), so an old invoice keyed in now is INV-2025-…. */
+  async function nextNumber(prefix: 'INV' | 'DN', branchId: number | null, at: Date = new Date()): Promise<string> {
+    const year = kenyaYear(at);
     await assertLaptopNumbering(app.prisma);
     const code = SYNC_ROLE === 'branch' ? `${year}-${LAPTOP_DOC_CODE ?? (await branchCode(branchId))}` : year;
     const stem = seriesStem(prefix, code);
@@ -469,16 +472,17 @@ export async function invoiceRoutes(app: FastifyInstance) {
       if (problem) return reply.code(400).send({ error: problem });
     }
 
+    const issueDate = body.issueDate ? new Date(body.issueDate) : new Date();
     const created = await withFreshNumber(async () => app.prisma.invoice.create({
       data: {
-        number: await nextNumber('INV', branchId),
+        number: await nextNumber('INV', branchId, issueDate),
         ref: newRef(),
         customerId: body.customerId,
         branchId,
         priceTier: body.priceTier,
         chargeVat,
         vatMode,
-        issueDate: body.issueDate ? new Date(body.issueDate) : new Date(),
+        issueDate,
         dueDate: body.dueDate ? new Date(body.dueDate) : null,
         deliveryNoteNo: body.deliveryNoteNo ?? null,
         notes: body.notes ?? null,
@@ -582,7 +586,17 @@ export async function invoiceRoutes(app: FastifyInstance) {
       return { ...l, invoiceId: id, deliveredQty: lineId != null && ownIds.has(lineId) ? done.get(lineId) ?? 0 : 0 };
     });
 
-    const outcome = await app.prisma.$transaction(async (tx) => {
+    // A draft whose date moves into another year moves to that year's series (INV-2025-…).
+    // Once issued the number is on paper, so it stays.
+    const newIssueDate = body.issueDate !== undefined ? new Date(body.issueDate) : null;
+    // Compared with the year in the number, so a draft keyed in before this rule (INV-2026-… dated
+    // 2025) also moves on its next save. Older-style numbers (INV-LUA-0001) are left alone.
+    const numberYear = /^INV-(\d{4})-/.exec(before.number)?.[1] ?? null;
+    const renumber = before.status === 'DRAFT' && newIssueDate != null && numberYear != null && numberYear !== kenyaYear(newIssueDate);
+
+    // The new number is worked out before the transaction opens: a laptop's SQLite has a single
+    // connection, so reading outside the transaction from inside it would wait for itself.
+    const save = (number?: string) => app.prisma.$transaction(async (tx) => {
       if (lineData) {
         await tx.invoiceItem.deleteMany({ where: { invoiceId: id } });
         if (lineData.length) await tx.invoiceItem.createMany({ data: lineData });
@@ -595,7 +609,8 @@ export async function invoiceRoutes(app: FastifyInstance) {
           ...(body.priceTier !== undefined ? { priceTier: body.priceTier } : {}),
           ...(body.chargeVat !== undefined ? { chargeVat } : {}),
           ...(body.vatMode !== undefined ? { vatMode } : {}),
-          ...(body.issueDate !== undefined ? { issueDate: new Date(body.issueDate) } : {}),
+          ...(newIssueDate ? { issueDate: newIssueDate } : {}),
+          ...(number ? { number } : {}),
           ...(body.dueDate !== undefined ? { dueDate: body.dueDate ? new Date(body.dueDate) : null } : {}),
           ...(body.deliveryNoteNo !== undefined ? { deliveryNoteNo: body.deliveryNoteNo } : {}),
           ...(body.notes !== undefined ? { notes: body.notes } : {}),
@@ -611,18 +626,27 @@ export async function invoiceRoutes(app: FastifyInstance) {
       await queueInvoice(tx, id);
       const full = await tx.invoice.findUniqueOrThrow({ where: { id }, include: withItems });
       return { invoice: full, saleId };
-    }).catch((e) => {
+    });
+    const outcome = await (renumber ? withFreshNumber(async () => save(await nextNumber('INV', branchId, newIssueDate!))) : save()).catch((e) => {
       if (e instanceof DeliveryStockError) return e;
-      // A delivery-note number typed by hand that another invoice already has.
-      if (isNumberClash(e)) return new DeliveryStockError('That delivery note number is already used on another invoice.');
+      if (isNumberClash(e)) {
+        const target = String((e as { meta?: { target?: unknown } }).meta?.target ?? '');
+        // A delivery-note number typed by hand that another invoice already has.
+        if (target.includes('deliveryNoteNo')) return new DeliveryStockError('That delivery note number is already used on another invoice.');
+        return new DeliveryStockError('Another invoice took that number at the same moment. Save again.');
+      }
       throw e;
     });
-    if (outcome instanceof DeliveryStockError) return reply.code(outcome.message.startsWith('That delivery note') ? 409 : 400).send({ error: outcome.message });
+    if (outcome instanceof DeliveryStockError) {
+      const clash = outcome.message.startsWith('That delivery note') || outcome.message.startsWith('Another invoice took');
+      return reply.code(clash ? 409 : 400).send({ error: outcome.message });
+    }
 
     await auditRequest(app.prisma, req, {
       entity: 'invoice', entityId: id, branchId: outcome.invoice.branchId, action: 'UPDATE',
       details: {
         number: outcome.invoice.number,
+        ...(outcome.invoice.number !== before.number ? { renumberedFrom: before.number } : {}),
         total: n(outcome.invoice.total),
         ...(delivered ? { totalBefore: n(before.total), addedAfterDelivery: outcome.saleId != null, saleId: outcome.saleId } : {}),
       },
@@ -779,7 +803,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
 
     const updated = await withFreshNumber(async () => app.prisma.invoice.update({
       where: { id },
-      data: { status: 'ISSUED', deliveryNoteNo: inv.deliveryNoteNo ?? (await nextNumber('DN', inv.branchId)) },
+      data: { status: 'ISSUED', deliveryNoteNo: inv.deliveryNoteNo ?? (await nextNumber('DN', inv.branchId, inv.issueDate)) },
       include: withItems,
     }));
     await queueInvoice(app.prisma, id);

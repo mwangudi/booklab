@@ -3,6 +3,21 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-11-29 (evening) — Invoice numbers follow the invoice date's year
+
+- An invoice's number now carries the year of its **invoice date**, not the year it was
+  typed in: an old invoice dated 1 Sep 2025 keyed in today is **INV-2025-0001**, and
+  2026-dated invoices stay in INV-2026-…. Its delivery note follows the same year
+  (DN-2025-…).
+- A **draft** whose date is changed to another year moves to that year's series when it is
+  saved (the editor says so under the date). Once issued, an invoice keeps its number,
+  because it is already on paper.
+- The draft INV-2026-0008 (dated 1 Sep 2025) was renumbered INV-2025-0001.
+- Laptops learn the highest number of every year's series, so a rebuilt laptop never
+  repeats an old year's number.
+- The admin laptop: use the live site in the browser whenever there is internet, so its
+  invoices share the main series; its offline copy (INV-2026-ADM-…) is for outages.
+
 ## 2026-11-29 (later) — Sign-out after inactivity; laptops update themselves
 
 ### Sign-out after inactivity
