@@ -252,6 +252,9 @@ It is installed exactly like a till (steps 1–8 above), with two differences:
 
 ### Turning an existing till laptop into the head-office laptop
 
+A fuller walk-through for the pilot "Admin Laptop", written to be followed with
+Claude in VS Code on that machine: [ADMIN-LAPTOP-SETUP.md](ADMIN-LAPTOP-SETUP.md).
+
 The laptop labelled "Admin Laptop" was installed as a Kapsabet till during the
 pilot. First decide what happens to anything it is still holding that never
 reached the main system:
