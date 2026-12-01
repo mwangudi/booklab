@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, ChevronLeft, ChevronRight, Eye, EyeOff, Loader2, Lock, LogIn, User } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, Loader2, Lock, LogIn, User } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { setAuthUser, useAuth } from '../lib/auth';
 import { cn } from '../lib/utils';
@@ -15,9 +15,7 @@ interface Slide {
   alt: string;
   title: string | null;
   subtitle: string | null;
-  /** Background behind the picture. */
-  tint: string;
-  /** A full photo or poster (shown over a blurred copy of itself) rather than a cut-out on a tint. */
+  /** A full photo or poster rather than a cut-out product picture. */
   photo: boolean;
 }
 
@@ -29,7 +27,6 @@ const SHOWCASE: Slide[] = [
     alt: 'Files, exercise books, pens and a calculator',
     title: 'Stationery & office supplies',
     subtitle: 'Exercise books, files, pens, calculators and everything for the office.',
-    tint: 'bg-site-ochre-tint',
     photo: false,
   },
   {
@@ -38,7 +35,6 @@ const SHOWCASE: Slide[] = [
     alt: 'Flasks, test tubes and a microscope',
     title: 'School lab equipment',
     subtitle: 'Glassware, microscopes and apparatus for school laboratories.',
-    tint: 'bg-site-sage',
     photo: false,
   },
   {
@@ -47,17 +43,7 @@ const SHOWCASE: Slide[] = [
     alt: 'Desktop computer, monitor, keyboard and mouse',
     title: 'Computers & printers',
     subtitle: 'Desktops, printers and accessories for schools and offices.',
-    tint: 'bg-site-azure-tint',
     photo: false,
-  },
-  {
-    key: 'desk',
-    src: '/site/hero-desk.jpg',
-    alt: 'Wooden school desk and steel chair',
-    title: 'School furniture',
-    subtitle: 'Desks, chairs, lockers and cabinets, delivered to your school.',
-    tint: 'bg-site-alt',
-    photo: true,
   },
 ];
 
@@ -67,13 +53,12 @@ const fromPromo = (p: PromoSlide): Slide => ({
   alt: p.title ?? 'Booklab Bookshop',
   title: p.title,
   subtitle: p.subtitle,
-  tint: 'bg-site-alt',
   photo: true,
 });
 
 const INTERVAL_MS = 6000;
 
-/** Large, framed carousel: each picture shown whole (never cropped), in turn. */
+/** Quiet carousel: each picture shown whole (never cropped), in turn, on the plain panel. */
 function Showcase({ slides }: { slides: Slide[] }) {
   const [i, setI] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -93,7 +78,7 @@ function Showcase({ slides }: { slides: Slide[] }) {
 
   return (
     <section
-      className="flex h-full min-h-0 flex-col"
+      className="flex h-full min-h-0 flex-col rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-8"
       aria-roledescription="carousel"
       aria-label="Booklab Bookshop"
       tabIndex={0}
@@ -103,10 +88,12 @@ function Showcase({ slides }: { slides: Slide[] }) {
       }}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
     >
-      {/* Stage */}
+      {/* Stage: one picture at a time, whole, on the plain panel; no frame, shadow or backdrop. */}
       <div
-        className={cn('relative min-h-0 flex-1 overflow-hidden rounded-3xl shadow-2xl ring-1 ring-black/10 transition-colors duration-700', s.tint)}
+        className="relative min-h-0 flex-1"
         onTouchStart={(e) => (touchX.current = e.touches[0].clientX)}
         onTouchEnd={(e) => {
           if (touchX.current == null) return;
@@ -116,55 +103,26 @@ function Showcase({ slides }: { slides: Slide[] }) {
         }}
       >
         {slides.map((sl, k) => (
-          <div
+          <img
             key={sl.key}
+            src={sl.src}
+            alt={k === i ? sl.alt : ''}
             aria-hidden={k !== i}
-            className={cn('absolute inset-0 transition-opacity duration-700', k === i ? 'opacity-100' : 'opacity-0')}
-          >
-            {sl.photo && (
-              <img src={sl.src} alt="" className="absolute inset-0 h-full w-full scale-110 object-cover blur-2xl brightness-[0.65]" />
+            // Loaded up front (a few hundred KB in all), so no slide turns to an empty frame on a slow line.
+            decoding="async"
+            className={cn(
+              'absolute inset-0 h-full w-full object-contain transition-opacity duration-700',
+              k === i ? 'opacity-100' : 'opacity-0',
             )}
-            <img
-              src={sl.src}
-              alt={sl.alt}
-              // Loaded up front (a few hundred KB in all), so no slide turns to an empty frame on a slow line.
-              decoding="async"
-              className={cn(
-                'absolute inset-0 h-full w-full object-contain transition-transform duration-[1400ms] ease-out',
-                sl.photo ? 'p-6 drop-shadow-2xl' : 'p-10 drop-shadow-xl xl:p-16',
-                k === i ? 'scale-100' : 'scale-105',
-              )}
-            />
-          </div>
+          />
         ))}
-
-        {n > 1 && (
-          <>
-            <button
-              type="button"
-              onClick={() => go(-1)}
-              aria-label="Previous picture"
-              className="absolute left-4 top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-white/85 text-[#2a1a10] shadow-lg backdrop-blur transition hover:scale-105 hover:bg-white"
-            >
-              <ChevronLeft className="h-5 w-5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => go(1)}
-              aria-label="Next picture"
-              className="absolute right-4 top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center rounded-full bg-white/85 text-[#2a1a10] shadow-lg backdrop-blur transition hover:scale-105 hover:bg-white"
-            >
-              <ChevronRight className="h-5 w-5" />
-            </button>
-          </>
-        )}
       </div>
 
       {/* Caption and position */}
-      <div className="mt-6 flex items-end justify-between gap-6 text-white">
-        <div aria-live="polite" className="min-w-0">
-          {s.title && <h2 className="text-2xl font-semibold leading-tight xl:text-3xl">{s.title}</h2>}
-          {s.subtitle && <p className="mt-2 max-w-xl text-sm leading-relaxed text-white/75 xl:text-base">{s.subtitle}</p>}
+      <div className="mt-8 flex items-end justify-between gap-6 text-[#2a1a10]">
+        <div aria-live="polite" className="min-w-0 min-h-[3.5rem]">
+          {s.title && <h2 className="text-xl font-semibold leading-tight">{s.title}</h2>}
+          {s.subtitle && <p className="mt-1 max-w-xl text-sm leading-relaxed text-[#2a1a10]/65">{s.subtitle}</p>}
         </div>
         {n > 1 && (
           <div className="flex shrink-0 items-center gap-2 pb-1">
@@ -176,22 +134,10 @@ function Showcase({ slides }: { slides: Slide[] }) {
                 aria-label={`Show picture ${k + 1} of ${n}`}
                 aria-current={k === i}
                 className={cn(
-                  'relative h-1.5 overflow-hidden rounded-full transition-all duration-300',
-                  k === i ? 'w-10 bg-white/30' : 'w-2.5 bg-white/40 hover:bg-white/70',
+                  'h-2 rounded-full transition-all duration-300',
+                  k === i ? 'w-6 bg-[#C25608]' : 'w-2 bg-[#2a1a10]/20 hover:bg-[#2a1a10]/40',
                 )}
-              >
-                {k === i && (
-                  <span
-                    key={`${sl.key}-${i}`}
-                    className="absolute inset-y-0 left-0 rounded-full bg-white"
-                    style={{
-                      animation: reduced ? undefined : `login-progress ${INTERVAL_MS}ms linear forwards`,
-                      animationPlayState: paused ? 'paused' : 'running',
-                      width: reduced ? '100%' : undefined,
-                    }}
-                  />
-                )}
-              </button>
+              />
             ))}
           </div>
         )}
@@ -282,14 +228,8 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen bg-background md:grid md:h-screen md:grid-cols-12">
       {/* Carousel — 8 of 12 columns */}
-      <aside className="relative hidden overflow-hidden bg-[radial-gradient(ellipse_at_top_left,#5a2d0c_0%,#2a1a10_45%,#140c08_100%)] md:col-span-8 md:flex md:flex-col md:p-8 lg:p-10">
-        <div className="mb-6 flex items-center gap-3">
-          <img src="/logo.jpeg" alt="" className="h-10 w-10 rounded-lg object-cover ring-1 ring-white/20" />
-          <div className="leading-tight text-white">
-            <div className="text-sm font-semibold">Booklab Bookshop</div>
-            <div className="text-xs text-white/60">For Quality, For You · Luanda · Kapsabet · Mumias</div>
-          </div>
-        </div>
+      {/* A plain, light panel with plenty of room around each picture. */}
+      <aside className="relative hidden overflow-hidden bg-white md:col-span-8 md:flex md:flex-col md:px-16 md:py-14 lg:px-24 lg:py-16 xl:px-32">
         <div className="min-h-0 flex-1">
           <Showcase slides={slides} />
         </div>
