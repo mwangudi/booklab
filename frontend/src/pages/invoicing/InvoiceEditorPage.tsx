@@ -53,15 +53,16 @@ export default function InvoiceEditorPage() {
     if (invoice?.ref && id !== invoice.ref) navigate(invoicePath(invoice), { replace: true, state: here.state });
   }, [invoice, id, navigate, here.state]);
   const { data: customers } = useApi<Customer[]>('/api/invoices/customers');
-  const { user } = useAuth();
+  const { user, isAdmin } = useAuth();
 
   const [customerId, setCustomerId] = useState<number | null>(null);
   const [branchId, setBranchId] = useState<number | null>(null);
 
-  // A new invoice is raised from the person's own branch; there is no "all branches" option.
+  // A cashier's new invoice is raised from their own branch (their only choice). An admin
+  // starts with an empty box and must choose; there is no "all branches" option.
   useEffect(() => {
-    if (!isEdit && branchId == null && user?.branchId != null) setBranchId(user.branchId);
-  }, [isEdit, branchId, user?.branchId]);
+    if (!isEdit && !isAdmin && branchId == null && user?.branchId != null) setBranchId(user.branchId);
+  }, [isEdit, isAdmin, branchId, user?.branchId]);
   const [issueDate, setIssueDate] = useState(today());
   const [dueDate, setDueDate] = useState('');
   const [chargeVat, setChargeVat] = useState(true);
@@ -77,7 +78,10 @@ export default function InvoiceEditorPage() {
   const [received, setReceived] = useState({ receivedBy: '', receivedIdNo: '', receivedDesignation: '' });
 
   // Items are picked from what the invoicing branch has on its shelf.
-  const stockBranch = branchId ?? user?.branchId ?? null;
+  // An admin's new document shows no branch's stock until a branch is chosen.
+  const stockBranch = branchId ?? (isAdmin && !isEdit ? null : user?.branchId ?? null);
+  /** A new document picks its items only once its branch is set, so lines get that branch's prices. */
+  const needsBranch = !isEdit && branchId == null;
   const { data: shelf, refresh: refreshShelf } = useApi<Stock[]>(stockBranch != null ? `/api/stock/branch/${stockBranch}` : null, [stockBranch]);
   // With no branch (head office) there is no shelf to read, but every product can still be invoiced.
   const { data: catalogueBooks } = useApi<Book[]>(stockBranch == null ? '/api/books' : null, [stockBranch]);
@@ -434,7 +438,7 @@ export default function InvoiceEditorPage() {
           their price and cannot go below what has gone out.
         </Alert>
       )}
-      {!readOnly && stockBranch == null && (
+      {!readOnly && !needsBranch && stockBranch == null && (
         <Alert tone="blue">No branch chosen: every product is listed, without stock levels. Choose a branch to see what it has on hand.</Alert>
       )}
 
@@ -451,7 +455,7 @@ export default function InvoiceEditorPage() {
               />
             </FormField>
           </div>
-          <FormField label="Branch">
+          <FormField label={isEdit ? 'Branch' : 'Branch *'}>
             <BranchSelect value={branchId} onChange={setBranchId} disabled={termsLocked} />
           </FormField>
           <FormField label="Price tier">
@@ -513,146 +517,152 @@ export default function InvoiceEditorPage() {
         </div>
       </Card>
 
-      <Card className="p-4 space-y-3">
-        <SectionTitle
-          right={
-            !readOnly ? (
-              <Button size="sm" variant="outline" onClick={() => setLines((p) => [...p, blankLine()])}>
-                <Plus className="h-3.5 w-3.5" /> Add line
-              </Button>
-            ) : undefined
-          }
-        >
-          Items
-        </SectionTitle>
+      {needsBranch ? (
+        <Card className="p-4">
+          <Alert tone="blue">Choose the branch first. Items are priced from that branch&apos;s stock.</Alert>
+        </Card>
+      ) : (
+        <Card className="p-4 space-y-3">
+          <SectionTitle
+            right={
+              !readOnly ? (
+                <Button size="sm" variant="outline" onClick={() => setLines((p) => [...p, blankLine()])}>
+                  <Plus className="h-3.5 w-3.5" /> Add line
+                </Button>
+              ) : undefined
+            }
+          >
+            Items
+          </SectionTitle>
 
-        <div className="space-y-2">
-          {lines.map((l, i) => {
-            const raw = num(l.quantity) * num(l.unitPrice);
-            // What has already gone out is fixed: its product, price and VAT, and the quantity's floor.
-            const fixed = readOnly || l.delivered > 0;
-            const short = readOnly ? null : shortOf(l.bookId);
-            const onHand = l.bookId != null ? shelfByBook.get(l.bookId)?.quantity : undefined;
-            return (
-              <div key={i} className="grid grid-cols-12 gap-2 items-end rounded-lg border border-border p-2.5">
-                {/* One column: pick a product (its full name is shown) or type a free-text line. */}
-                <div className="col-span-12 lg:col-span-5">
-                  <FormField label={i === 0 ? 'Item description' : ''}>
-                    {l.bookId == null && l.free ? (
-                      <div className="flex items-center gap-2">
-                        <Input
-                          value={l.description}
-                          onChange={(e) => setLine(i, { description: e.target.value })}
-                          placeholder="Type the item description, e.g. Delivery charge"
-                          className="flex-1"
-                          autoFocus={!l.description}
+          <div className="space-y-2">
+            {lines.map((l, i) => {
+              const raw = num(l.quantity) * num(l.unitPrice);
+              // What has already gone out is fixed: its product, price and VAT, and the quantity's floor.
+              const fixed = readOnly || l.delivered > 0;
+              const short = readOnly ? null : shortOf(l.bookId);
+              const onHand = l.bookId != null ? shelfByBook.get(l.bookId)?.quantity : undefined;
+              return (
+                <div key={i} className="grid grid-cols-12 gap-2 items-end rounded-lg border border-border p-2.5">
+                  {/* One column: pick a product (its full name is shown) or type a free-text line. */}
+                  <div className="col-span-12 lg:col-span-5">
+                    <FormField label={i === 0 ? 'Item description' : ''}>
+                      {l.bookId == null && l.free ? (
+                        <div className="flex items-center gap-2">
+                          <Input
+                            value={l.description}
+                            onChange={(e) => setLine(i, { description: e.target.value })}
+                            placeholder="Type the item description, e.g. Delivery charge"
+                            className="flex-1"
+                            autoFocus={!l.description}
+                            disabled={fixed}
+                          />
+                          {!fixed && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (l.description.trim() && !window.confirm(`Replace "${l.description.trim()}" with a product from the list?`)) return;
+                                setLine(i, { free: false, description: '' });
+                              }}
+                              className="whitespace-nowrap text-xs font-medium text-primary hover:underline"
+                            >
+                              Pick a product
+                            </button>
+                          )}
+                        </div>
+                      ) : (
+                        <Select2
+                          value={l.bookId == null ? '' : String(l.bookId)}
+                          onChange={(v) => chooseBook(i, v)}
+                          options={bookOptions}
+                          placeholder="Search for a product…"
+                          displayLabel={l.bookId != null && l.description ? l.description : undefined}
+                          wrap
                           disabled={fixed}
                         />
-                        {!fixed && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (l.description.trim() && !window.confirm(`Replace "${l.description.trim()}" with a product from the list?`)) return;
-                              setLine(i, { free: false, description: '' });
-                            }}
-                            className="whitespace-nowrap text-xs font-medium text-primary hover:underline"
-                          >
-                            Pick a product
-                          </button>
-                        )}
-                      </div>
-                    ) : (
+                      )}
+                    </FormField>
+                  </div>
+                  <div className="col-span-4 lg:col-span-1">
+                    <FormField label={i === 0 ? 'Qty' : ''}>
+                      <Input
+                        type="number"
+                        min={l.delivered > 0 ? String(l.delivered) : '0'}
+                        step="0.01"
+                        value={l.quantity}
+                        onChange={(e) => setLine(i, { quantity: e.target.value })}
+                        className={`font-mono ${short != null ? 'border-[#9b2626]' : ''}`}
+                        disabled={readOnly}
+                      />
+                    </FormField>
+                    {short != null ? (
+                      <div className="mt-0.5 text-[11px] font-medium text-[#9b2626]">{short <= 0 ? 'No stock' : `Only ${short} in stock`}</div>
+                    ) : l.delivered > 0 ? (
+                      <div className="mt-0.5 text-[11px] text-muted-foreground">{l.delivered} delivered</div>
+                    ) : !readOnly && onHand != null ? (
+                      <div className="mt-0.5 text-[11px] text-muted-foreground">{onHand} in stock</div>
+                    ) : null}
+                  </div>
+                  <div className="col-span-4 lg:col-span-2">
+                    <FormField label={i === 0 ? 'Unit' : ''}>
                       <Select2
-                        value={l.bookId == null ? '' : String(l.bookId)}
-                        onChange={(v) => chooseBook(i, v)}
-                        options={bookOptions}
-                        placeholder="Search for a product…"
-                        displayLabel={l.bookId != null && l.description ? l.description : undefined}
-                        wrap
+                        value={l.unit}
+                        onChange={(v) => setLine(i, { unit: v })}
+                        options={PRODUCT_UNITS.map((u) => ({ value: u, label: u }))}
+                        searchable={false}
                         disabled={fixed}
                       />
+                    </FormField>
+                  </div>
+                  <div className="col-span-4 lg:col-span-1">
+                    <FormField label={i === 0 ? 'Unit cost' : ''}>
+                      <Input type="number" min="0" step="0.01" value={l.unitPrice} onChange={(e) => setLine(i, { unitPrice: e.target.value })} className="font-mono" disabled={fixed} />
+                    </FormField>
+                  </div>
+                  <div className="col-span-4 lg:col-span-1">
+                    <FormField label={i === 0 ? 'VAT %' : ''}>
+                      <Input type="number" min="0" max="100" step="0.5" value={l.vatRate} onChange={(e) => setLine(i, { vatRate: e.target.value })} className="font-mono" disabled={fixed || !chargeVat} />
+                    </FormField>
+                  </div>
+                  <div className="col-span-6 lg:col-span-1 text-right">
+                    <div className="text-[11px] text-muted-foreground">Total</div>
+                    <div className="font-mono text-sm font-semibold">{money(raw)}</div>
+                  </div>
+                  <div className="col-span-2 lg:col-span-1 text-right">
+                    {!fixed && lines.length > 1 && (
+                      <button
+                        onClick={() => setLines((p) => p.filter((_, idx) => idx !== i))}
+                        className="inline-grid h-8 w-8 place-items-center rounded-lg text-[#9b2626] hover:bg-[#9b2626]/10"
+                        title="Remove line"
+                        aria-label="Remove line"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
                     )}
-                  </FormField>
+                  </div>
                 </div>
-                <div className="col-span-4 lg:col-span-1">
-                  <FormField label={i === 0 ? 'Qty' : ''}>
-                    <Input
-                      type="number"
-                      min={l.delivered > 0 ? String(l.delivered) : '0'}
-                      step="0.01"
-                      value={l.quantity}
-                      onChange={(e) => setLine(i, { quantity: e.target.value })}
-                      className={`font-mono ${short != null ? 'border-[#9b2626]' : ''}`}
-                      disabled={readOnly}
-                    />
-                  </FormField>
-                  {short != null ? (
-                    <div className="mt-0.5 text-[11px] font-medium text-[#9b2626]">{short <= 0 ? 'No stock' : `Only ${short} in stock`}</div>
-                  ) : l.delivered > 0 ? (
-                    <div className="mt-0.5 text-[11px] text-muted-foreground">{l.delivered} delivered</div>
-                  ) : !readOnly && onHand != null ? (
-                    <div className="mt-0.5 text-[11px] text-muted-foreground">{onHand} in stock</div>
-                  ) : null}
-                </div>
-                <div className="col-span-4 lg:col-span-2">
-                  <FormField label={i === 0 ? 'Unit' : ''}>
-                    <Select2
-                      value={l.unit}
-                      onChange={(v) => setLine(i, { unit: v })}
-                      options={PRODUCT_UNITS.map((u) => ({ value: u, label: u }))}
-                      searchable={false}
-                      disabled={fixed}
-                    />
-                  </FormField>
-                </div>
-                <div className="col-span-4 lg:col-span-1">
-                  <FormField label={i === 0 ? 'Unit cost' : ''}>
-                    <Input type="number" min="0" step="0.01" value={l.unitPrice} onChange={(e) => setLine(i, { unitPrice: e.target.value })} className="font-mono" disabled={fixed} />
-                  </FormField>
-                </div>
-                <div className="col-span-4 lg:col-span-1">
-                  <FormField label={i === 0 ? 'VAT %' : ''}>
-                    <Input type="number" min="0" max="100" step="0.5" value={l.vatRate} onChange={(e) => setLine(i, { vatRate: e.target.value })} className="font-mono" disabled={fixed || !chargeVat} />
-                  </FormField>
-                </div>
-                <div className="col-span-6 lg:col-span-1 text-right">
-                  <div className="text-[11px] text-muted-foreground">Total</div>
-                  <div className="font-mono text-sm font-semibold">{money(raw)}</div>
-                </div>
-                <div className="col-span-2 lg:col-span-1 text-right">
-                  {!fixed && lines.length > 1 && (
-                    <button
-                      onClick={() => setLines((p) => p.filter((_, idx) => idx !== i))}
-                      className="inline-grid h-8 w-8 place-items-center rounded-lg text-[#9b2626] hover:bg-[#9b2626]/10"
-                      title="Remove line"
-                      aria-label="Remove line"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
 
-        <div className="flex justify-end">
-          <div className="w-full sm:w-72 space-y-1 border-t border-border pt-3 text-sm">
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Subtotal (net)</span>
-              <span className="font-mono">{money(computed.net)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">VAT</span>
-              <span className="font-mono">{chargeVat ? money(computed.vat) : 'Not charged'}</span>
-            </div>
-            <div className="flex justify-between text-base font-semibold border-t border-border pt-2">
-              <span>Total</span>
-              <span className="font-mono">{money(computed.total)}</span>
+          <div className="flex justify-end">
+            <div className="w-full sm:w-72 space-y-1 border-t border-border pt-3 text-sm">
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Subtotal (net)</span>
+                <span className="font-mono">{money(computed.net)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">VAT</span>
+                <span className="font-mono">{chargeVat ? money(computed.vat) : 'Not charged'}</span>
+              </div>
+              <div className="flex justify-between text-base font-semibold border-t border-border pt-2">
+                <span>Total</span>
+                <span className="font-mono">{money(computed.total)}</span>
+              </div>
             </div>
           </div>
-        </div>
-      </Card>
+        </Card>
+      )}
 
       <Card className="p-4 space-y-4">
         <SectionTitle>Notes</SectionTitle>

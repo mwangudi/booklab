@@ -58,7 +58,7 @@ export default function QuotationEditorPage() {
   const navigate = useNavigate();
   const here = useLocation();
   const can = useCan();
-  const { user } = useAuth();
+  const { user, isAdmin } = useAuth();
   const readOnly = !can('invoice.create');
 
   const { data: quotation, loading, refresh } = useApi<Quotation>(isEdit ? `/api/quotations/${id}` : null, [id]);
@@ -71,10 +71,11 @@ export default function QuotationEditorPage() {
   const [customerId, setCustomerId] = useState<number | null>(null);
   const [branchId, setBranchId] = useState<number | null>(null);
 
-  // A new quotation is raised from the person's own branch; there is no "all branches" option.
+  // A cashier's new quotation is raised from their own branch (their only choice). An admin
+  // starts with an empty box and must choose; there is no "all branches" option.
   useEffect(() => {
-    if (!isEdit && branchId == null && user?.branchId != null) setBranchId(user.branchId);
-  }, [isEdit, branchId, user?.branchId]);
+    if (!isEdit && !isAdmin && branchId == null && user?.branchId != null) setBranchId(user.branchId);
+  }, [isEdit, isAdmin, branchId, user?.branchId]);
   const [issueDate, setIssueDate] = useState(today());
   const [validDays, setValidDays] = useState('30');
   const [status, setStatus] = useState<QuotationStatus>('DRAFT');
@@ -89,7 +90,10 @@ export default function QuotationEditorPage() {
   const shareable = useMemo(() => canShareFiles(), []);
 
   // Prices (and stock levels, for information) come from the quoting branch.
-  const stockBranch = branchId ?? user?.branchId ?? null;
+  // An admin's new document shows no branch's stock until a branch is chosen.
+  const stockBranch = branchId ?? (isAdmin && !isEdit ? null : user?.branchId ?? null);
+  /** A new document picks its items only once its branch is set, so lines get that branch's prices. */
+  const needsBranch = !isEdit && branchId == null;
   const { data: shelf } = useApi<Stock[]>(stockBranch != null ? `/api/stock/branch/${stockBranch}` : null, [stockBranch]);
   const { data: catalogueBooks } = useApi<Book[]>(stockBranch == null ? '/api/books' : null, [stockBranch]);
   const shelfByBook = useMemo(() => new Map((shelf ?? []).map((s) => [s.bookId, s])), [shelf]);
@@ -378,7 +382,7 @@ export default function QuotationEditorPage() {
               <Select2 value={customerId == null ? '' : String(customerId)} onChange={(v) => setCustomerId(v ? Number(v) : null)} options={customerOptions} disabled={readOnly} />
             </FormField>
           </div>
-          <FormField label="Branch">
+          <FormField label={isEdit ? 'Branch' : 'Branch *'}>
             <BranchSelect value={branchId} onChange={setBranchId} disabled={readOnly} />
           </FormField>
           <FormField label="Price tier">
@@ -412,106 +416,112 @@ export default function QuotationEditorPage() {
         </div>
       </Card>
 
-      <Card className="p-4 space-y-3">
-        <SectionTitle
-          right={
-            !readOnly ? (
-              <Button size="sm" variant="outline" onClick={() => setLines((p) => [...p, blankLine()])}>
-                <Plus className="h-3.5 w-3.5" /> Add line
-              </Button>
-            ) : undefined
-          }
-        >
-          Items
-        </SectionTitle>
+      {needsBranch ? (
+        <Card className="p-4">
+          <Alert tone="blue">Choose the branch first. Items are priced from that branch&apos;s stock.</Alert>
+        </Card>
+      ) : (
+        <Card className="p-4 space-y-3">
+          <SectionTitle
+            right={
+              !readOnly ? (
+                <Button size="sm" variant="outline" onClick={() => setLines((p) => [...p, blankLine()])}>
+                  <Plus className="h-3.5 w-3.5" /> Add line
+                </Button>
+              ) : undefined
+            }
+          >
+            Items
+          </SectionTitle>
 
-        <div className="space-y-2">
-          {lines.map((l, i) => (
-            <div key={i} className="grid grid-cols-12 gap-2 items-end rounded-lg border border-border p-2.5">
-              <div className="col-span-12 lg:col-span-6">
-                <FormField label={i === 0 ? 'Item description' : ''}>
-                  {l.bookId == null && l.free ? (
-                    <div className="flex items-center gap-2">
-                      <Input
-                        value={l.description}
-                        onChange={(e) => setLine(i, { description: e.target.value })}
-                        placeholder="Type the item description, e.g. Delivery charge"
-                        aria-label={`Item description, line ${i + 1}`}
-                        className="flex-1"
-                        autoFocus={!l.description}
+          <div className="space-y-2">
+            {lines.map((l, i) => (
+              <div key={i} className="grid grid-cols-12 gap-2 items-end rounded-lg border border-border p-2.5">
+                <div className="col-span-12 lg:col-span-6">
+                  <FormField label={i === 0 ? 'Item description' : ''}>
+                    {l.bookId == null && l.free ? (
+                      <div className="flex items-center gap-2">
+                        <Input
+                          value={l.description}
+                          onChange={(e) => setLine(i, { description: e.target.value })}
+                          placeholder="Type the item description, e.g. Delivery charge"
+                          aria-label={`Item description, line ${i + 1}`}
+                          className="flex-1"
+                          autoFocus={!l.description}
+                          disabled={readOnly}
+                        />
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (l.description.trim() && !window.confirm(`Replace "${l.description.trim()}" with a product from the list?`)) return;
+                              setLine(i, { free: false, description: '' });
+                            }}
+                            className="whitespace-nowrap text-xs font-medium text-primary hover:underline"
+                          >
+                            Pick a product
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <Select2
+                        value={l.bookId == null ? '' : String(l.bookId)}
+                        onChange={(v) => chooseBook(i, v)}
+                        options={bookOptions}
+                        placeholder="Search for a product…"
+                        ariaLabel={`Product, line ${i + 1}`}
+                        displayLabel={l.bookId != null && l.description ? l.description : undefined}
+                        wrap
                         disabled={readOnly}
                       />
-                      {!readOnly && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (l.description.trim() && !window.confirm(`Replace "${l.description.trim()}" with a product from the list?`)) return;
-                            setLine(i, { free: false, description: '' });
-                          }}
-                          className="whitespace-nowrap text-xs font-medium text-primary hover:underline"
-                        >
-                          Pick a product
-                        </button>
-                      )}
-                    </div>
-                  ) : (
-                    <Select2
-                      value={l.bookId == null ? '' : String(l.bookId)}
-                      onChange={(v) => chooseBook(i, v)}
-                      options={bookOptions}
-                      placeholder="Search for a product…"
-                      ariaLabel={`Product, line ${i + 1}`}
-                      displayLabel={l.bookId != null && l.description ? l.description : undefined}
-                      wrap
-                      disabled={readOnly}
-                    />
+                    )}
+                  </FormField>
+                </div>
+                <div className="col-span-4 lg:col-span-1">
+                  <FormField label={i === 0 ? 'Qty' : ''}>
+                    <Input type="number" min="0" step="0.01" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} className="font-mono" disabled={readOnly} aria-label={`Quantity, line ${i + 1}`} />
+                  </FormField>
+                </div>
+                <div className="col-span-4 lg:col-span-2">
+                  <FormField label={i === 0 ? 'Unit' : ''}>
+                    <Select2 value={l.unit} onChange={(v) => setLine(i, { unit: v })} options={PRODUCT_UNITS.map((u) => ({ value: u, label: u }))} searchable={false} disabled={readOnly} ariaLabel={`Unit, line ${i + 1}`} />
+                  </FormField>
+                </div>
+                <div className="col-span-4 lg:col-span-1">
+                  <FormField label={i === 0 ? 'Unit price' : ''}>
+                    <Input type="number" min="0" step="0.01" value={l.unitPrice} onChange={(e) => setLine(i, { unitPrice: e.target.value })} className="font-mono" disabled={readOnly} aria-label={`Unit price, line ${i + 1}`} />
+                  </FormField>
+                </div>
+                <div className="col-span-6 lg:col-span-1 text-right">
+                  <div className="text-[11px] text-muted-foreground">Total</div>
+                  <div className="font-mono text-sm font-semibold">{money(num(l.quantity) * num(l.unitPrice))}</div>
+                </div>
+                <div className="col-span-2 lg:col-span-1 text-right">
+                  {!readOnly && lines.length > 1 && (
+                    <button
+                      onClick={() => setLines((p) => p.filter((_, idx) => idx !== i))}
+                      className="inline-grid h-8 w-8 place-items-center rounded-lg text-[#9b2626] hover:bg-[#9b2626]/10"
+                      title="Remove line"
+                      aria-label="Remove line"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
                   )}
-                </FormField>
+                </div>
               </div>
-              <div className="col-span-4 lg:col-span-1">
-                <FormField label={i === 0 ? 'Qty' : ''}>
-                  <Input type="number" min="0" step="0.01" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} className="font-mono" disabled={readOnly} aria-label={`Quantity, line ${i + 1}`} />
-                </FormField>
-              </div>
-              <div className="col-span-4 lg:col-span-2">
-                <FormField label={i === 0 ? 'Unit' : ''}>
-                  <Select2 value={l.unit} onChange={(v) => setLine(i, { unit: v })} options={PRODUCT_UNITS.map((u) => ({ value: u, label: u }))} searchable={false} disabled={readOnly} ariaLabel={`Unit, line ${i + 1}`} />
-                </FormField>
-              </div>
-              <div className="col-span-4 lg:col-span-1">
-                <FormField label={i === 0 ? 'Unit price' : ''}>
-                  <Input type="number" min="0" step="0.01" value={l.unitPrice} onChange={(e) => setLine(i, { unitPrice: e.target.value })} className="font-mono" disabled={readOnly} aria-label={`Unit price, line ${i + 1}`} />
-                </FormField>
-              </div>
-              <div className="col-span-6 lg:col-span-1 text-right">
-                <div className="text-[11px] text-muted-foreground">Total</div>
-                <div className="font-mono text-sm font-semibold">{money(num(l.quantity) * num(l.unitPrice))}</div>
-              </div>
-              <div className="col-span-2 lg:col-span-1 text-right">
-                {!readOnly && lines.length > 1 && (
-                  <button
-                    onClick={() => setLines((p) => p.filter((_, idx) => idx !== i))}
-                    className="inline-grid h-8 w-8 place-items-center rounded-lg text-[#9b2626] hover:bg-[#9b2626]/10"
-                    title="Remove line"
-                    aria-label="Remove line"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
 
-        <div className="flex justify-end">
-          <div className="w-full sm:w-72 space-y-1 border-t border-border pt-3 text-sm">
-            <div className="flex justify-between text-base font-semibold border-t border-border pt-2">
-              <span>Total</span>
-              <span className="font-mono">{money(total)}</span>
+          <div className="flex justify-end">
+            <div className="w-full sm:w-72 space-y-1 border-t border-border pt-3 text-sm">
+              <div className="flex justify-between text-base font-semibold border-t border-border pt-2">
+                <span>Total</span>
+                <span className="font-mono">{money(total)}</span>
+              </div>
             </div>
           </div>
-        </div>
-      </Card>
+        </Card>
+      )}
 
       <Card className="p-4 space-y-4">
         <SectionTitle>Notes</SectionTitle>
