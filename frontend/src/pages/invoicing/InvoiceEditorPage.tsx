@@ -57,6 +57,11 @@ export default function InvoiceEditorPage() {
 
   const [customerId, setCustomerId] = useState<number | null>(null);
   const [branchId, setBranchId] = useState<number | null>(null);
+
+  // A new invoice is raised from the person's own branch; there is no "all branches" option.
+  useEffect(() => {
+    if (!isEdit && branchId == null && user?.branchId != null) setBranchId(user.branchId);
+  }, [isEdit, branchId, user?.branchId]);
   const [issueDate, setIssueDate] = useState(today());
   const [dueDate, setDueDate] = useState('');
   const [chargeVat, setChargeVat] = useState(true);
@@ -274,6 +279,7 @@ export default function InvoiceEditorPage() {
     setError(null);
     setLineNotice(null);
     if (!customerId) return setError('Choose a customer.');
+    if (!isEdit && branchId == null) return setError('Choose the branch this invoice is from.');
     const body = payload();
     if (body.items.length === 0) return setError('Add at least one item with a description and quantity.');
     const below = lines.find((l) => l.delivered > 0 && num(l.quantity) < l.delivered);
@@ -446,7 +452,7 @@ export default function InvoiceEditorPage() {
             </FormField>
           </div>
           <FormField label="Branch">
-            <BranchSelect value={branchId} onChange={setBranchId} includeAll disabled={termsLocked} />
+            <BranchSelect value={branchId} onChange={setBranchId} disabled={termsLocked} />
           </FormField>
           <FormField label="Price tier">
             <Select2

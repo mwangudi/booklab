@@ -70,6 +70,11 @@ export default function QuotationEditorPage() {
 
   const [customerId, setCustomerId] = useState<number | null>(null);
   const [branchId, setBranchId] = useState<number | null>(null);
+
+  // A new quotation is raised from the person's own branch; there is no "all branches" option.
+  useEffect(() => {
+    if (!isEdit && branchId == null && user?.branchId != null) setBranchId(user.branchId);
+  }, [isEdit, branchId, user?.branchId]);
   const [issueDate, setIssueDate] = useState(today());
   const [validDays, setValidDays] = useState('30');
   const [status, setStatus] = useState<QuotationStatus>('DRAFT');
@@ -195,6 +200,10 @@ export default function QuotationEditorPage() {
     setError(null);
     if (!customerId) {
       setError('Choose the customer the quotation is for.');
+      return null;
+    }
+    if (!isEdit && branchId == null) {
+      setError('Choose the branch this quotation is from.');
       return null;
     }
     const body = payload(nextStatus);
@@ -370,7 +379,7 @@ export default function QuotationEditorPage() {
             </FormField>
           </div>
           <FormField label="Branch">
-            <BranchSelect value={branchId} onChange={setBranchId} includeAll disabled={readOnly} />
+            <BranchSelect value={branchId} onChange={setBranchId} disabled={readOnly} />
           </FormField>
           <FormField label="Price tier">
             <Select2
