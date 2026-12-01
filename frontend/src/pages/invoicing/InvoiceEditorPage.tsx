@@ -702,6 +702,15 @@ export default function InvoiceEditorPage() {
             })}
           </div>
 
+          {/* Also at the foot of the list, so a long invoice needs no scrolling back up. */}
+          {!readOnly && (
+            <div>
+              <Button size="sm" variant="outline" onClick={() => setLines((p) => [...p, blankLine()])}>
+                <Plus className="h-3.5 w-3.5" /> Add line
+              </Button>
+            </div>
+          )}
+
           <div className="flex justify-end">
             <div className="w-full sm:w-72 space-y-1 border-t border-border pt-3 text-sm">
               <div className="flex justify-between">

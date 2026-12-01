@@ -236,23 +236,23 @@ export async function printDeliveryNote(inv: Invoice): Promise<void> {
   const w = doc.internal.pageSize.getWidth();
   let y = header(doc, 'DELIVERY NOTE', logo, true);
 
-  // Number, school and date share one line to save space: number left, school centred,
-  // date right. A long school name wraps within the space between them.
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(...TEXT_RGB);
-  const noText = `NO: ${inv.deliveryNoteNo ?? inv.number}`;
-  const dateText = `DATE: ${dmy(inv.deliveredAt ?? inv.issueDate)}`;
-  doc.text(noText, 40, y);
-  doc.text(dateText, w - 40, y, { align: 'right' });
-  const gap = 14;
-  const nameRoom = 2 * Math.min(w / 2 - (40 + doc.getTextWidth(noText)), w - 40 - doc.getTextWidth(dateText) - w / 2) - 2 * gap;
+  doc.text(`NO: ${inv.deliveryNoteNo ?? inv.number}`, 40, y);
+  doc.text(`DATE: ${dmy(inv.deliveredAt ?? inv.issueDate)}`, w - 40, y, { align: 'right' });
+  y += 16;
 
-  doc.setFontSize(11);
+  // School name on its own line, prominent and centred, as on the invoice: heavier than
+  // plain bold (stroked as well as filled), like the shop's wordmark.
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
   doc.setTextColor(...BRAND_RGB);
-  const nameLines = doc.splitTextToSize((inv.customer?.name ?? '').toUpperCase(), Math.max(nameRoom, 120)) as string[];
-  doc.text(nameLines, w / 2, y, { align: 'center' });
-  y += 4 + (nameLines.length - 1) * 13;
+  doc.setDrawColor(...BRAND_RGB);
+  doc.setLineWidth(0.45);
+  const nameLines = doc.splitTextToSize((inv.customer?.name ?? '').toUpperCase(), w - 80) as string[];
+  doc.text(nameLines, w / 2, y + 5, { align: 'center', renderingMode: 'fillThenStroke' });
+  y += 14 + (nameLines.length - 1) * 16;
   if (inv.customer?.address) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9);
