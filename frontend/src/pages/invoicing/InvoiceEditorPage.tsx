@@ -71,6 +71,8 @@ export default function InvoiceEditorPage() {
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<Line[]>([blankLine()]);
   const [error, setError] = useState<string | null>(null);
+  /** Set by the first save attempt: from then on missing fields are marked too, and clear as they are filled. */
+  const [attempted, setAttempted] = useState(false);
   /** Told when a product picked again was added to its existing line instead. */
   const [lineNotice, setLineNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -235,6 +237,45 @@ export default function InvoiceEditorPage() {
     return (needed.get(bookId) ?? 0) > onHand ? onHand : null;
   };
   const anyShort = lines.some((l) => shortOf(l.bookId) != null);
+
+  /**
+   * Problems shown under each field. Values that are plainly wrong (a negative price, VAT over
+   * 100, a due date before the invoice date) show at once; missing ones only after a save attempt.
+   */
+  const validate = (strict: boolean) => {
+    const isNum = (v: string) => v.trim() !== '' && Number.isFinite(Number(v));
+    const fields: Record<'customer' | 'branch' | 'issueDate' | 'dueDate', string | null> = {
+      customer: strict && !customerId ? 'Choose a customer.' : null,
+      branch: strict && !isEdit && branchId == null ? 'Choose the branch this invoice is from.' : null,
+      issueDate: strict && (!issueDate || Number.isNaN(Date.parse(issueDate))) ? 'Enter the invoice date.' : null,
+      // Only when set now: an older invoice saved that way can still be edited.
+      dueDate:
+        dueDate && issueDate && dueDate < issueDate && dueDate !== (invoice?.dueDate?.slice(0, 10) ?? '')
+          ? 'The due date can’t be before the invoice date.'
+          : null,
+    };
+    const anyDescribed = lines.some((l) => l.description.trim());
+    const items = lines.map((l, i) => {
+      const e: { description?: string; quantity?: string; unitPrice?: string; vatRate?: string } = {};
+      if (!l.description.trim()) {
+        // A blank line is left out when saving, unless there is nothing else on the invoice.
+        if (strict && !anyDescribed && i === 0) e.description = 'Pick a product or type a description.';
+        return e;
+      }
+      const qtyBad = !isNum(l.quantity);
+      if (l.delivered > 0) {
+        if (qtyBad || num(l.quantity) < l.delivered) e.quantity = `At least ${l.delivered} (delivered)`;
+        return e;
+      }
+      if (qtyBad ? strict : num(l.quantity) <= 0) e.quantity = 'More than 0';
+      if (!isNum(l.unitPrice) ? strict : num(l.unitPrice) < 0) e.unitPrice = '0 or more';
+      if (chargeVat && (!isNum(l.vatRate) ? strict : num(l.vatRate) < 0 || num(l.vatRate) > 100)) e.vatRate = '0 to 100';
+      return e;
+    });
+    const any = Object.values(fields).some(Boolean) || items.some((e) => Object.keys(e).length > 0);
+    return { fields, items, any };
+  };
+  const shown = readOnly ? null : validate(attempted);
   // Lines asking for more than the shelf holds — named in the notice, once each.
   const shortLines = [...new Map(
     lines
@@ -282,6 +323,12 @@ export default function InvoiceEditorPage() {
   const save = async () => {
     setError(null);
     setLineNotice(null);
+    setAttempted(true);
+    if (validate(true).any) {
+      // Bring the first marked field into view once it has rendered.
+      window.setTimeout(() => document.querySelector('[data-invalid]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
+      return;
+    }
     if (!customerId) return setError('Choose a customer.');
     if (!isEdit && branchId == null) return setError('Choose the branch this invoice is from.');
     const body = payload();
@@ -299,10 +346,12 @@ export default function InvoiceEditorPage() {
     try {
       if (isEdit) {
         await api.patch(`/api/invoices/${id}`, body);
+        setAttempted(false);
         refresh();
         refreshShelf();
       } else {
         const created = await api.post<Invoice>('/api/invoices', body);
+        setAttempted(false);
         navigate(invoicePath(created), { replace: true });
       }
     } catch (err) {
@@ -386,6 +435,7 @@ export default function InvoiceEditorPage() {
       />
 
       {error && <Alert tone="red">{error}</Alert>}
+      {attempted && shown?.any && <Alert tone="red">Some details need attention. They are marked in red below.</Alert>}
       {/* Lists every line short of stock; gone once the line changes or the stock arrives. */}
       {lineNotice && <Alert tone="blue">{lineNotice}</Alert>}
       {!readOnly && mergeable.length > 0 && (
@@ -446,7 +496,7 @@ export default function InvoiceEditorPage() {
         <SectionTitle>Details</SectionTitle>
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="lg:col-span-2">
-            <FormField label="Customer *">
+            <FormField label="Customer *" error={shown?.fields.customer}>
               <Select2
                 value={customerId == null ? '' : String(customerId)}
                 onChange={(v) => setCustomerId(v ? Number(v) : null)}
@@ -455,7 +505,7 @@ export default function InvoiceEditorPage() {
               />
             </FormField>
           </div>
-          <FormField label={isEdit ? 'Branch' : 'Branch *'}>
+          <FormField label={isEdit ? 'Branch' : 'Branch *'} error={shown?.fields.branch}>
             <BranchSelect value={branchId} onChange={setBranchId} disabled={termsLocked} />
           </FormField>
           <FormField label="Price tier">
@@ -471,10 +521,10 @@ export default function InvoiceEditorPage() {
               disabled={termsLocked}
             />
           </FormField>
-          <FormField label="Invoice date" hint={numberYearHint}>
+          <FormField label="Invoice date" hint={numberYearHint} error={shown?.fields.issueDate}>
             <Input type="date" value={issueDate} onChange={(e) => setIssueDate(e.target.value)} disabled={readOnly} />
           </FormField>
-          <FormField label="Due date">
+          <FormField label="Due date" error={shown?.fields.dueDate}>
             <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} disabled={readOnly} />
           </FormField>
         </div>
@@ -542,11 +592,12 @@ export default function InvoiceEditorPage() {
               const fixed = readOnly || l.delivered > 0;
               const short = readOnly ? null : shortOf(l.bookId);
               const onHand = l.bookId != null ? shelfByBook.get(l.bookId)?.quantity : undefined;
+              const le = shown?.items[i] ?? {};
               return (
-                <div key={i} className="grid grid-cols-12 gap-2 items-end rounded-lg border border-border p-2.5">
+                <div key={i} className="grid grid-cols-12 gap-2 items-start rounded-lg border border-border p-2.5">
                   {/* One column: pick a product (its full name is shown) or type a free-text line. */}
                   <div className="col-span-12 lg:col-span-5">
-                    <FormField label={i === 0 ? 'Item description' : ''}>
+                    <FormField label={i === 0 ? 'Item description' : ''} error={le.description}>
                       {l.bookId == null && l.free ? (
                         <div className="flex items-center gap-2">
                           <Input
@@ -584,7 +635,7 @@ export default function InvoiceEditorPage() {
                     </FormField>
                   </div>
                   <div className="col-span-4 lg:col-span-1">
-                    <FormField label={i === 0 ? 'Qty' : ''}>
+                    <FormField label={i === 0 ? 'Qty' : ''} error={le.quantity}>
                       <Input
                         type="number"
                         min={l.delivered > 0 ? String(l.delivered) : '0'}
@@ -595,7 +646,7 @@ export default function InvoiceEditorPage() {
                         disabled={readOnly}
                       />
                     </FormField>
-                    {short != null ? (
+                    {le.quantity ? null : short != null ? (
                       <div className="mt-0.5 text-[11px] font-medium text-[#9b2626]">{short <= 0 ? 'No stock' : `Only ${short} in stock`}</div>
                     ) : l.delivered > 0 ? (
                       <div className="mt-0.5 text-[11px] text-muted-foreground">{l.delivered} delivered</div>
@@ -615,20 +666,24 @@ export default function InvoiceEditorPage() {
                     </FormField>
                   </div>
                   <div className="col-span-4 lg:col-span-1">
-                    <FormField label={i === 0 ? 'Unit cost' : ''}>
+                    <FormField label={i === 0 ? 'Unit cost' : ''} error={le.unitPrice}>
                       <Input type="number" min="0" step="0.01" value={l.unitPrice} onChange={(e) => setLine(i, { unitPrice: e.target.value })} className="font-mono" disabled={fixed} />
                     </FormField>
                   </div>
                   <div className="col-span-4 lg:col-span-1">
-                    <FormField label={i === 0 ? 'VAT %' : ''}>
+                    <FormField label={i === 0 ? 'VAT %' : ''} error={le.vatRate}>
                       <Input type="number" min="0" max="100" step="0.5" value={l.vatRate} onChange={(e) => setLine(i, { vatRate: e.target.value })} className="font-mono" disabled={fixed || !chargeVat} />
                     </FormField>
                   </div>
+                  {/* Same label + input-height box as the fields, so these line up with the inputs. */}
                   <div className="col-span-6 lg:col-span-1 text-right">
-                    <div className="text-[11px] text-muted-foreground">Total</div>
-                    <div className="font-mono text-sm font-semibold">{money(raw)}</div>
+                    <FormField label={i === 0 ? 'Total' : ''}>
+                      <div className="h-[38px] flex items-center justify-end whitespace-nowrap font-mono text-sm font-semibold">{money(raw)}</div>
+                    </FormField>
                   </div>
-                  <div className="col-span-2 lg:col-span-1 text-right">
+                  <div className="col-span-2 lg:col-span-1">
+                    <FormField label={i === 0 ? '\u00a0' : ''}>
+                    <div className="h-[38px] flex items-center justify-end">
                     {!fixed && lines.length > 1 && (
                       <button
                         onClick={() => setLines((p) => p.filter((_, idx) => idx !== i))}
@@ -639,6 +694,8 @@ export default function InvoiceEditorPage() {
                         <Trash2 className="h-4 w-4" />
                       </button>
                     )}
+                    </div>
+                    </FormField>
                   </div>
                 </div>
               );

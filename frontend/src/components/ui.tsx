@@ -178,11 +178,21 @@ export const Td = ({ children, num = false, className = '' }: { children: ReactN
 
 /* ------------------------------------------------------------------- forms */
 
-export const FormField = ({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) => (
-  <div>
+/**
+ * A labelled input. With `error`, the input gets a red border and the message shows under it
+ * (in place of the hint); `data-invalid` lets a form scroll to its first problem.
+ */
+export const FormField = ({ label, hint, error, children }: { label: string; hint?: string; error?: string | null; children: ReactNode }) => (
+  <div data-invalid={error ? 'true' : undefined}>
     <label className="block text-xs font-medium text-muted-foreground mb-1">{label}</label>
-    {children}
-    {hint && <p className="text-[11px] text-muted-foreground mt-1">{hint}</p>}
+    <div className={error ? '[&>input]:!border-[#9b2626] [&>div>input]:!border-[#9b2626] [&>textarea]:!border-[#9b2626] [&>select]:!border-[#9b2626] [&>div>button]:!border-[#9b2626]' : undefined}>
+      {children}
+    </div>
+    {error ? (
+      <p role="alert" className="text-[11px] font-medium text-[#9b2626] mt-1">{error}</p>
+    ) : (
+      hint && <p className="text-[11px] text-muted-foreground mt-1">{hint}</p>
+    )}
   </div>
 );
 
