@@ -87,6 +87,8 @@ export default function QuotationEditorPage() {
   const [notice, setNotice] = useState<string | null>(carried.notice ?? null);
   const [pendingShare, setPendingShare] = useState<PendingShare | null>(carried.pendingShare ?? null);
   const [saving, setSaving] = useState(false);
+  /** Set by the first save attempt: from then on missing fields are marked too, and clear as they are filled. */
+  const [attempted, setAttempted] = useState(false);
   const shareable = useMemo(() => canShareFiles(), []);
 
   // Prices (and stock levels, for information) come from the quoting branch.
@@ -199,9 +201,45 @@ export default function QuotationEditorPage() {
       })),
   });
 
+  /**
+   * Problems shown under each field. Values that are plainly wrong (a negative price, a
+   * validity outside 1–365 days) show at once; missing ones only after a save attempt.
+   */
+  const validate = (strict: boolean) => {
+    const isNum = (v: string) => v.trim() !== '' && Number.isFinite(Number(v));
+    const days = Number(validDays);
+    const fields: Record<'customer' | 'branch' | 'issueDate' | 'validDays', string | null> = {
+      customer: strict && !customerId ? 'Choose the customer the quotation is for.' : null,
+      branch: strict && !isEdit && branchId == null ? 'Choose the branch this quotation is from.' : null,
+      issueDate: strict && (!issueDate || Number.isNaN(Date.parse(issueDate))) ? 'Enter the quotation date.' : null,
+      validDays: (!isNum(validDays) ? strict : !Number.isInteger(days) || days < 1 || days > 365) ? 'A whole number from 1 to 365.' : null,
+    };
+    const anyDescribed = lines.some((l) => l.description.trim());
+    const items = lines.map((l, i) => {
+      const e: { description?: string; quantity?: string; unitPrice?: string } = {};
+      if (!l.description.trim()) {
+        // A blank line is left out when saving, unless there is nothing else on the quotation.
+        if (strict && !anyDescribed && i === 0) e.description = 'Pick a product or type a description.';
+        return e;
+      }
+      if (!isNum(l.quantity) ? strict : num(l.quantity) <= 0) e.quantity = 'More than 0';
+      if (!isNum(l.unitPrice) ? strict : num(l.unitPrice) < 0) e.unitPrice = '0 or more';
+      return e;
+    });
+    const any = Object.values(fields).some(Boolean) || items.some((e) => Object.keys(e).length > 0);
+    return { fields, items, any };
+  };
+  const shown = readOnly ? null : validate(attempted);
+
   /** Save what is on screen; returns the saved quotation, or null (with the reason shown). */
   const persist = async (nextStatus: QuotationStatus): Promise<Quotation | null> => {
     setError(null);
+    setAttempted(true);
+    if (validate(true).any) {
+      // Bring the first marked field into view once it has rendered.
+      window.setTimeout(() => document.querySelector('[data-invalid]')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
+      return null;
+    }
     if (!customerId) {
       setError('Choose the customer the quotation is for.');
       return null;
@@ -220,6 +258,7 @@ export default function QuotationEditorPage() {
         ? await api.patch<Quotation>(`/api/quotations/${quotation?.id ?? id}`, body)
         : await api.post<Quotation>('/api/quotations', body);
       setStatus(saved.status);
+      setAttempted(false);
       return saved;
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Could not save the quotation.');
@@ -343,6 +382,7 @@ export default function QuotationEditorPage() {
       />
 
       {error && <Alert tone="red">{error}</Alert>}
+      {attempted && shown?.any && <Alert tone="red">Some details need attention. They are marked in red below.</Alert>}
       {notice && <Alert tone="blue">{notice}</Alert>}
       {pendingShare && (
         <Alert tone="blue">
@@ -378,11 +418,11 @@ export default function QuotationEditorPage() {
         <SectionTitle>Details</SectionTitle>
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="lg:col-span-2">
-            <FormField label="Customer *">
+            <FormField label="Customer *" error={shown?.fields.customer}>
               <Select2 value={customerId == null ? '' : String(customerId)} onChange={(v) => setCustomerId(v ? Number(v) : null)} options={customerOptions} disabled={readOnly} />
             </FormField>
           </div>
-          <FormField label={isEdit ? 'Branch' : 'Branch *'}>
+          <FormField label={isEdit ? 'Branch' : 'Branch *'} error={shown?.fields.branch}>
             <BranchSelect value={branchId} onChange={setBranchId} disabled={readOnly} />
           </FormField>
           <FormField label="Price tier">
@@ -398,10 +438,10 @@ export default function QuotationEditorPage() {
               disabled={readOnly}
             />
           </FormField>
-          <FormField label="Quotation date">
+          <FormField label="Quotation date" error={shown?.fields.issueDate}>
             <Input type="date" value={issueDate} onChange={(e) => setIssueDate(e.target.value)} disabled={readOnly} />
           </FormField>
-          <FormField label="Valid for (days)">
+          <FormField label="Valid for (days)" error={shown?.fields.validDays}>
             <Input type="number" min="1" max="365" step="1" value={validDays} onChange={(e) => setValidDays(e.target.value)} className="font-mono" disabled={readOnly} />
           </FormField>
           <FormField label="Status">
@@ -435,10 +475,12 @@ export default function QuotationEditorPage() {
           </SectionTitle>
 
           <div className="space-y-2">
-            {lines.map((l, i) => (
-              <div key={i} className="grid grid-cols-12 gap-2 items-end rounded-lg border border-border p-2.5">
+            {lines.map((l, i) => {
+              const le = shown?.items[i] ?? {};
+              return (
+              <div key={i} className="grid grid-cols-12 gap-2 items-start rounded-lg border border-border p-2.5">
                 <div className="col-span-12 lg:col-span-6">
-                  <FormField label={i === 0 ? 'Item description' : ''}>
+                  <FormField label={i === 0 ? 'Item description' : ''} error={le.description}>
                     {l.bookId == null && l.free ? (
                       <div className="flex items-center gap-2">
                         <Input
@@ -478,7 +520,7 @@ export default function QuotationEditorPage() {
                   </FormField>
                 </div>
                 <div className="col-span-4 lg:col-span-1">
-                  <FormField label={i === 0 ? 'Qty' : ''}>
+                  <FormField label={i === 0 ? 'Qty' : ''} error={le.quantity}>
                     <Input type="number" min="0" step="0.01" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} className="font-mono" disabled={readOnly} aria-label={`Quantity, line ${i + 1}`} />
                   </FormField>
                 </div>
@@ -488,15 +530,19 @@ export default function QuotationEditorPage() {
                   </FormField>
                 </div>
                 <div className="col-span-4 lg:col-span-1">
-                  <FormField label={i === 0 ? 'Unit price' : ''}>
+                  <FormField label={i === 0 ? 'Unit price' : ''} error={le.unitPrice}>
                     <Input type="number" min="0" step="0.01" value={l.unitPrice} onChange={(e) => setLine(i, { unitPrice: e.target.value })} className="font-mono" disabled={readOnly} aria-label={`Unit price, line ${i + 1}`} />
                   </FormField>
                 </div>
+                {/* Same label + input-height box as the fields, so these line up with the inputs. */}
                 <div className="col-span-6 lg:col-span-1 text-right">
-                  <div className="text-[11px] text-muted-foreground">Total</div>
-                  <div className="font-mono text-sm font-semibold">{money(num(l.quantity) * num(l.unitPrice))}</div>
+                  <FormField label={i === 0 ? 'Total' : ''}>
+                    <div className="h-[38px] flex items-center justify-end whitespace-nowrap font-mono text-sm font-semibold">{money(num(l.quantity) * num(l.unitPrice))}</div>
+                  </FormField>
                 </div>
-                <div className="col-span-2 lg:col-span-1 text-right">
+                <div className="col-span-2 lg:col-span-1">
+                  <FormField label={i === 0 ? '\u00a0' : ''}>
+                  <div className="h-[38px] flex items-center justify-end">
                   {!readOnly && lines.length > 1 && (
                     <button
                       onClick={() => setLines((p) => p.filter((_, idx) => idx !== i))}
@@ -507,9 +553,12 @@ export default function QuotationEditorPage() {
                       <Trash2 className="h-4 w-4" />
                     </button>
                   )}
+                  </div>
+                  </FormField>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="flex justify-end">
