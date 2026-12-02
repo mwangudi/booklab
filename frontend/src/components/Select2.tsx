@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Search, X } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { makeMatcher } from '../lib/search';
 
 export interface Select2Option {
   value: string;
@@ -56,8 +57,10 @@ export function Select2({
 
   const filtered = useMemo(() => {
     if (!canSearch || !query.trim()) return options;
-    const q = query.trim().toLowerCase();
-    return options.filter((o) => o.label.toLowerCase().includes(q));
+    const m = makeMatcher(query);
+    const hits = options.filter((o) => m.test(o.label));
+    // What was typed exactly as written comes first ("form 1" before "Form 2 … Book 1").
+    return [...hits.filter((o) => m.exact(o.label)), ...hits.filter((o) => !m.exact(o.label))];
   }, [options, query, canSearch]);
 
   useEffect(() => {

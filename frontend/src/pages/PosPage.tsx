@@ -18,6 +18,7 @@ import { BranchSelect } from '../components/BranchSelect';
 import { Alert, Button, Card, EmptyState, Input, Modal, Pill } from '../components/ui';
 import { Select2 } from '../components/Select2';
 import { cn } from '../lib/utils';
+import { matchesAny } from '../lib/search';
 
 interface CartLine {
   bookId: number;
@@ -106,11 +107,7 @@ export default function PosPage() {
     const ranked = [...rows].sort((a, b) => (b.sold ?? 0) - (a.sold ?? 0) || a.book.title.localeCompare(b.book.title));
     const q = search.trim().toLowerCase();
     if (!q) return ranked;
-    return ranked.filter((r) =>
-      [r.book.title, r.book.sku, r.book.author, r.book.isbn, r.book.category]
-        .filter(Boolean)
-        .some((v) => String(v).toLowerCase().includes(q)),
-    );
+    return ranked.filter((r) => matchesAny([r.book.title, r.book.sku, r.book.author, r.book.isbn, r.book.category], q));
   }, [stock, search]);
 
   // A discount belongs to one basket, so it never carries over to the next customer.

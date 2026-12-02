@@ -4,6 +4,7 @@ import { Check, ChevronLeft, ChevronRight, ClipboardList, Minus, Plus, Search } 
 import { api, ApiError } from '../lib/api';
 import { useRequestList } from '../lib/requestList';
 import { PublicHeader, SiteFooter } from '../components/PublicHeader';
+import { matchesAny } from '../lib/search';
 
 interface Item {
   id: number;
@@ -47,7 +48,7 @@ export default function CataloguePage() {
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
     return (items ?? []).filter(
-      (i) => (!category || i.category === category) && (!s || `${i.title} ${i.sku} ${i.category ?? ''}`.toLowerCase().includes(s)),
+      (i) => (!category || i.category === category) && (!s || matchesAny([i.title, i.sku, i.category], s)),
     );
   }, [items, q, category]);
   useEffect(() => setPage(0), [q, category]);

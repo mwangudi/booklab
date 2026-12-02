@@ -4,6 +4,7 @@ import { api, ApiError } from '../lib/api';
 import { useApi } from '../lib/useApi';
 import { fmt } from '../lib/format';
 import { Alert, Card, KpiCard, PageHeader, Pill, Select } from '../components/ui';
+import { matchesAny } from '../lib/search';
 
 type CatalogueRow = { capability: string; label: string; hint: string };
 type UserCap = { capability: string; allowed: boolean; fromRole: boolean; expiresAt: string | null };
@@ -81,7 +82,7 @@ export default function PermissionsPage() {
     return users.filter((u) => {
       if (roleFilter && u.role !== roleFilter) return false;
       if (!q) return true;
-      return `${u.name} ${u.username ?? ''} ${u.email} ${u.branchName ?? ''}`.toLowerCase().includes(q);
+      return matchesAny([u.name, u.username, u.email, u.branchName], q);
     });
   }, [users, roleFilter, search]);
 

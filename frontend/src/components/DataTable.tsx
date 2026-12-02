@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, ChevronsUpDown, ChevronUp, ChevronDown, Filt
 import { cn } from '../lib/utils';
 import { Select2 } from './Select2';
 import { Button, Modal } from './ui';
+import { matchesSearch } from '../lib/search';
 
 export interface Column<T> {
   /** Unique column id. */
@@ -196,8 +197,7 @@ export function DataTable<T>({
       }
     }
     if (query.trim() && searchable) {
-      const q = query.trim().toLowerCase();
-      rows = rows.filter((row) => searchable(row).toLowerCase().includes(q));
+      rows = rows.filter((row) => matchesSearch(searchable(row), query));
     }
     return rows;
     // eslint-disable-next-line react-hooks/exhaustive-deps

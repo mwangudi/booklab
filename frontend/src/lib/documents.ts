@@ -97,7 +97,7 @@ function header(doc: jsPDF, title: string, logo: string | null, badge = false): 
   return 144;
 }
 
-/** RECEIVED BY / SCHOOL STAMP / ID NO / DESIGNATION block. */
+/** RECEIVED BY / OFFICIAL STAMP / ID NO / DESIGNATION block. */
 function signatureBlock(doc: jsPDF, y: number, inv?: Invoice) {
   const w = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
@@ -112,7 +112,7 @@ function signatureBlock(doc: jsPDF, y: number, inv?: Invoice) {
   doc.text('RECEIVED BY', 40, top);
   // The stamp box sits at the far right margin.
   const stampX = w - 40 - 170;
-  doc.text('SCHOOL STAMP', stampX, top);
+  doc.text('OFFICIAL STAMP', stampX, top);
 
   doc.setFont('helvetica', 'normal');
   doc.setDrawColor(150, 150, 150);
@@ -646,7 +646,7 @@ export async function buildQuotation(q: QuotationInput): Promise<{ blob: Blob; f
   doc.setFontSize(9);
   doc.text('PREPARED BY', 40, top);
   doc.text('ACCEPTED BY', 220, top);
-  doc.text('SCHOOL STAMP', w - 40 - 150, top);
+  doc.text('OFFICIAL STAMP', w - 40 - 150, top);
   doc.setFont('helvetica', 'normal');
   doc.setDrawColor(150, 150, 150);
   doc.setLineWidth(0.6);

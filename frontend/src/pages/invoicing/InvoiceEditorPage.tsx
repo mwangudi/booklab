@@ -16,6 +16,8 @@ import { Select2 } from '../../components/Select2';
 import { invoicePath } from '../../lib/invoiceLink';
 
 interface Line {
+  /** Kept on screen only: a stable key, so removing a line doesn't hand its picker to the next. */
+  uid: number;
   /** The saved line this is; absent on a line added since the last save. */
   id?: number;
   /** Units of this line that have already left the shelf. */
@@ -36,7 +38,9 @@ const FREE_TEXT = '__free__';
 /** Quantities to 2 decimals, so adding 0.1 + 0.2 shows 0.3. */
 const r2q = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
 
-const blankLine = (): Line => ({ delivered: 0, bookId: null, description: '', unit: 'Piece', quantity: '1', unitPrice: '0', vatRate: '16' });
+let lastUid = 0;
+const nextUid = () => ++lastUid;
+const blankLine = (): Line => ({ uid: nextUid(), delivered: 0, bookId: null, description: '', unit: 'Piece', quantity: '1', unitPrice: '0', vatRate: '16' });
 
 export default function InvoiceEditorPage() {
   const { id } = useParams<{ id: string }>();
@@ -73,8 +77,20 @@ export default function InvoiceEditorPage() {
   const [error, setError] = useState<string | null>(null);
   /** Set by the first save attempt: from then on missing fields are marked too, and clear as they are filled. */
   const [attempted, setAttempted] = useState(false);
-  /** Told when a product picked again was added to its existing line instead. */
+  /** Told when duplicate lines were combined. */
   const [lineNotice, setLineNotice] = useState<string | null>(null);
+  /**
+   * A product picked again is added to its existing line: that line glows for a moment and is
+   * scrolled to, with a note under it, so the picker that vanished doesn't look like nothing happened.
+   */
+  const [merged, setMerged] = useState<{ uid: number; text: string; glow: boolean } | null>(null);
+  useEffect(() => {
+    if (!merged) return;
+    if (merged.glow) document.querySelector(`[data-line="${merged.uid}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    // The glow fades after 2 s; the note stays a little longer, then goes.
+    const t = window.setTimeout(() => setMerged((m) => (m !== merged ? m : m.glow ? { ...m, glow: false } : null)), merged.glow ? 2000 : 6000);
+    return () => window.clearTimeout(t);
+  }, [merged]);
   const [saving, setSaving] = useState(false);
   const [deliverOpen, setDeliverOpen] = useState(false);
   const [received, setReceived] = useState({ receivedBy: '', receivedIdNo: '', receivedDesignation: '' });
@@ -128,6 +144,7 @@ export default function InvoiceEditorPage() {
       (invoice.status === 'DELIVERED' || invoice.status === 'PAID') && (invoice.items ?? []).every((i) => num(i.deliveredQty) === 0);
     setLines(
       (invoice.items ?? []).map((i) => ({
+        uid: nextUid(),
         id: i.id,
         delivered: legacyDelivered ? num(i.quantity) : num(i.deliveredQty),
         free: i.bookId == null,
@@ -181,10 +198,12 @@ export default function InvoiceEditorPage() {
       const add = Math.max(1, num(lines[i].quantity) || 1);
       const newQty = r2q(num(lines[other].quantity) + add);
       setLines((p) => p.map((l, idx) => (idx === other ? { ...l, quantity: String(newQty) } : l)).filter((_, idx) => idx !== i));
-      setLineNotice(`${b.title} is already on this invoice, so its quantity is now ${newQty} instead of a second line.`);
+      setLineNotice(null);
+      setMerged({ uid: lines[other].uid, text: `${b.title} is already on this invoice, so it was added to this line: quantity is now ${newQty}.`, glow: true });
       return;
     }
     setLineNotice(null);
+    setMerged(null);
     setLine(i, { bookId: b.id, free: false, description: b.title, unit: b.unit || 'Piece', unitPrice: String(tierPrice(s)), vatRate: String(num(b.vatRate)) });
   };
 
@@ -436,7 +455,6 @@ export default function InvoiceEditorPage() {
 
       {error && <Alert tone="red">{error}</Alert>}
       {attempted && shown?.any && <Alert tone="red">Some details need attention. They are marked in red below.</Alert>}
-      {/* Lists every line short of stock; gone once the line changes or the stock arrives. */}
       {lineNotice && <Alert tone="blue">{lineNotice}</Alert>}
       {!readOnly && mergeable.length > 0 && (
         <Alert tone="amber">
@@ -593,8 +611,13 @@ export default function InvoiceEditorPage() {
               const short = readOnly ? null : shortOf(l.bookId);
               const onHand = l.bookId != null ? shelfByBook.get(l.bookId)?.quantity : undefined;
               const le = shown?.items[i] ?? {};
+              const glow = merged?.uid === l.uid && merged.glow;
               return (
-                <div key={i} className="grid grid-cols-12 gap-2 items-start rounded-lg border border-border p-2.5">
+                <div
+                  key={l.uid}
+                  data-line={l.uid}
+                  className={`grid grid-cols-12 gap-2 items-start rounded-lg border p-2.5 transition-[background-color,border-color,box-shadow] duration-700 ${glow ? 'border-primary bg-primary/10 ring-2 ring-primary/60' : 'border-border'}`}
+                >
                   {/* One column: pick a product (its full name is shown) or type a free-text line. */}
                   <div className="col-span-12 lg:col-span-5">
                     <FormField label={i === 0 ? 'Item description' : ''} error={le.description}>
@@ -627,6 +650,7 @@ export default function InvoiceEditorPage() {
                           onChange={(v) => chooseBook(i, v)}
                           options={bookOptions}
                           placeholder="Search for a product…"
+                          ariaLabel={`Product, line ${i + 1}`}
                           displayLabel={l.bookId != null && l.description ? l.description : undefined}
                           wrap
                           disabled={fixed}
@@ -641,7 +665,11 @@ export default function InvoiceEditorPage() {
                         min={l.delivered > 0 ? String(l.delivered) : '0'}
                         step="0.01"
                         value={l.quantity}
-                        onChange={(e) => setLine(i, { quantity: e.target.value })}
+                        onChange={(e) => {
+                          if (merged?.uid === l.uid) setMerged(null);
+                          setLine(i, { quantity: e.target.value });
+                        }}
+                        aria-label={`Quantity, line ${i + 1}`}
                         className={`font-mono ${short != null ? 'border-[#9b2626]' : ''}`}
                         disabled={readOnly}
                       />
@@ -697,6 +725,11 @@ export default function InvoiceEditorPage() {
                     </div>
                     </FormField>
                   </div>
+                  {merged?.uid === l.uid && (
+                    <div role="status" className="col-span-12 text-xs font-medium text-primary">
+                      {merged.text}
+                    </div>
+                  )}
                 </div>
               );
             })}

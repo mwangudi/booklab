@@ -15,6 +15,8 @@ import { Alert, Button, Card, FormField, Input, Loading, PageHeader, SectionTitl
 import { Select2 } from '../../components/Select2';
 
 interface Line {
+  /** Kept on screen only: a stable key, so removing a line doesn't hand its picker to the next. */
+  uid: number;
   /** A free-text line (a service, a delivery charge) rather than a catalogue product. */
   free?: boolean;
   bookId: number | null;
@@ -27,7 +29,9 @@ interface Line {
 /** The picker's "type your own" choice. */
 const FREE_TEXT = '__free__';
 const r2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
-const blankLine = (): Line => ({ bookId: null, description: '', unit: 'Piece', quantity: '1', unitPrice: '0' });
+let lastUid = 0;
+const nextUid = () => ++lastUid;
+const blankLine = (): Line => ({ uid: nextUid(), bookId: null, description: '', unit: 'Piece', quantity: '1', unitPrice: '0' });
 
 export const QUOTATION_STATUS_LABEL: Record<QuotationStatus, string> = {
   DRAFT: 'Draft',
@@ -85,6 +89,18 @@ export default function QuotationEditorPage() {
   const carried = (here.state as Carried | null) ?? {};
   const [error, setError] = useState<string | null>(carried.error ?? null);
   const [notice, setNotice] = useState<string | null>(carried.notice ?? null);
+  /**
+   * A product picked again is added to its existing line: that line glows for a moment and is
+   * scrolled to, with a note under it, so the picker that vanished doesn't look like nothing happened.
+   */
+  const [merged, setMerged] = useState<{ uid: number; text: string; glow: boolean } | null>(null);
+  useEffect(() => {
+    if (!merged) return;
+    if (merged.glow) document.querySelector(`[data-line="${merged.uid}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    // The glow fades after 2 s; the note stays a little longer, then goes.
+    const t = window.setTimeout(() => setMerged((m) => (m !== merged ? m : m.glow ? { ...m, glow: false } : null)), merged.glow ? 2000 : 6000);
+    return () => window.clearTimeout(t);
+  }, [merged]);
   const [pendingShare, setPendingShare] = useState<PendingShare | null>(carried.pendingShare ?? null);
   const [saving, setSaving] = useState(false);
   /** Set by the first save attempt: from then on missing fields are marked too, and clear as they are filled. */
@@ -113,6 +129,7 @@ export default function QuotationEditorPage() {
     setNotes(quotation.notes ?? '');
     setLines(
       (quotation.items ?? []).map((i) => ({
+        uid: nextUid(),
         free: i.bookId == null,
         bookId: i.bookId,
         description: i.description,
@@ -149,10 +166,12 @@ export default function QuotationEditorPage() {
     if (other >= 0) {
       const newQty = r2(num(lines[other].quantity) + Math.max(1, num(lines[i].quantity) || 1));
       setLines((p) => p.map((l, idx) => (idx === other ? { ...l, quantity: String(newQty) } : l)).filter((_, idx) => idx !== i));
-      setNotice(`${b.title} is already on this quotation, so its quantity is now ${newQty} instead of a second line.`);
+      setNotice(null);
+      setMerged({ uid: lines[other].uid, text: `${b.title} is already on this quotation, so it was added to this line: quantity is now ${newQty}.`, glow: true });
       return;
     }
     setNotice(null);
+    setMerged(null);
     setLine(i, { bookId: b.id, free: false, description: b.title, unit: b.unit || 'Piece', unitPrice: String(tierPrice(s)) });
   };
 
@@ -477,8 +496,13 @@ export default function QuotationEditorPage() {
           <div className="space-y-2">
             {lines.map((l, i) => {
               const le = shown?.items[i] ?? {};
+              const glow = merged?.uid === l.uid && merged.glow;
               return (
-              <div key={i} className="grid grid-cols-12 gap-2 items-start rounded-lg border border-border p-2.5">
+              <div
+                key={l.uid}
+                data-line={l.uid}
+                className={`grid grid-cols-12 gap-2 items-start rounded-lg border p-2.5 transition-[background-color,border-color,box-shadow] duration-700 ${glow ? 'border-primary bg-primary/10 ring-2 ring-primary/60' : 'border-border'}`}
+              >
                 <div className="col-span-12 lg:col-span-6">
                   <FormField label={i === 0 ? 'Item description' : ''} error={le.description}>
                     {l.bookId == null && l.free ? (
@@ -521,7 +545,7 @@ export default function QuotationEditorPage() {
                 </div>
                 <div className="col-span-4 lg:col-span-1">
                   <FormField label={i === 0 ? 'Qty' : ''} error={le.quantity}>
-                    <Input type="number" min="0" step="0.01" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} className="font-mono" disabled={readOnly} aria-label={`Quantity, line ${i + 1}`} />
+                    <Input type="number" min="0" step="0.01" value={l.quantity} onChange={(e) => { if (merged?.uid === l.uid) setMerged(null); setLine(i, { quantity: e.target.value }); }} className="font-mono" disabled={readOnly} aria-label={`Quantity, line ${i + 1}`} />
                   </FormField>
                 </div>
                 <div className="col-span-4 lg:col-span-2">
@@ -556,6 +580,11 @@ export default function QuotationEditorPage() {
                   </div>
                   </FormField>
                 </div>
+                {merged?.uid === l.uid && (
+                  <div role="status" className="col-span-12 text-xs font-medium text-primary">
+                    {merged.text}
+                  </div>
+                )}
               </div>
               );
             })}

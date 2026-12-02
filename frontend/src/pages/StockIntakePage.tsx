@@ -9,6 +9,7 @@ import { money } from '../lib/format';
 import type { Book } from '../types';
 import { Alert, Button, Card, EmptyState, FormField, Input, Loading, PageHeader, Pill } from '../components/ui';
 import { cn } from '../lib/utils';
+import { matchesAny } from '../lib/search';
 
 export default function StockIntakePage() {
   const { isAdmin, branchId: myBranch } = useAuth();
@@ -33,7 +34,7 @@ export default function StockIntakePage() {
     const q = search.trim().toLowerCase();
     if (!q) return list.slice(0, 50);
     return list
-      .filter((b) => [b.title, b.sku, b.author, b.category].filter(Boolean).some((v) => String(v).toLowerCase().includes(q)))
+      .filter((b) => matchesAny([b.title, b.sku, b.author, b.category], q))
       .slice(0, 50);
   }, [books, search]);
 

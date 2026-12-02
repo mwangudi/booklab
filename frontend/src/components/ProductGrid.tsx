@@ -6,6 +6,7 @@ import { useCan } from '../lib/permissions';
 import { fmt, num } from '../lib/format';
 import type { Book, Stock } from '../types';
 import { Alert, Button } from './ui';
+import { matchesAny } from '../lib/search';
 
 type Col = 'title' | 'costPrice' | 'price' | 'priceWholesale' | 'priceSchool' | 'quantity' | 'add';
 /** Rows per page: a few thousand live inputs would make every keystroke slow. */
@@ -180,7 +181,7 @@ export function ProductGrid({ books, branchId, branchName, shelf, onSaved, onClo
     if (changedOnly && !cols.some((col) => isChanged(b, col))) return false;
     if (unpricedOnly && !unpriced(b)) return false;
     if (noCostOnly && savedCost(b) > 0) return false;
-    return !q || `${b.title} ${b.sku} ${b.category ?? ''}`.toLowerCase().includes(q);
+    return !q || matchesAny([b.title, b.sku, b.category], q);
   });
   const pageCount = Math.max(1, Math.ceil(visible.length / PAGE));
   const safePage = Math.min(page, pageCount - 1);
