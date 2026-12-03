@@ -1,0 +1,6 @@
+# Booklab Bookshop — the shop's own address is https://www.booklabbookshop.co.ke
+User-agent: *
+Allow: /
+Disallow: /api/
+
+Sitemap: https://www.booklabbookshop.co.ke/sitemap.xml
