@@ -7,6 +7,7 @@ import { SYNC_ROLE, enqueueOutbox } from '../lib/outbox.js';
 import { actor, writeAudit } from '../lib/audit.js';
 import { CASHIER_TIERS, cashierMaxDiscountPct } from '../lib/salesPolicy.js';
 import { can } from '../middleware/permissions.js';
+import { isMockMode } from '../lib/mpesa.js';
 
 const saleSchema = z.object({
   branchId: z.number().int().optional(),
@@ -68,6 +69,29 @@ export async function saleRoutes(app: FastifyInstance) {
       // Replay only into the same branch; a uuid must not reveal another branch's sale.
       if (already && already.branchId !== branchId) return reply.code(409).send({ error: 'Sale id already used' });
       if (already) return reply.code(200).send(already);
+    }
+
+    // Until Daraja STK is live the customer pays the till themselves and the cashier
+    // types the code from their SMS, so the code is the only proof of payment: it must
+    // look like a Safaricom code and must not already pay for another sale. A sale the
+    // till recorded offline is kept regardless (the goods are gone and a refusal would
+    // drop it from the till's queue); a bad or reused code there is audited instead.
+    const offline = body.recordedOffline === true;
+    let mpesaRef = body.mpesaRef;
+    let mpesaFlag: { mpesaRef: string | null; problem: string; otherSaleId?: number } | null = null;
+    if (body.paymentMethod === 'MPESA') {
+      mpesaRef = body.mpesaRef?.replace(/\s+/g, '').toUpperCase() || undefined;
+      if (isMockMode() && !(mpesaRef && /^[A-Z0-9]{10}$/.test(mpesaRef))) {
+        if (!offline) return reply.code(400).send({ error: 'Enter the 10-character M-Pesa transaction code.' });
+        mpesaFlag = { mpesaRef: mpesaRef ?? null, problem: 'invalid' };
+      }
+      if (mpesaRef) {
+        const used = await app.prisma.sale.findFirst({ where: { mpesaRef, voidedAt: null }, select: { id: true } });
+        if (used) {
+          if (!offline) return reply.code(409).send({ error: `That M-Pesa code is already on sale #${used.id}.` });
+          mpesaFlag = { mpesaRef, problem: 'duplicate', otherSaleId: used.id };
+        }
+      }
     }
 
     const subtotal = round2(body.items.reduce((s, i) => s + i.quantity * i.unitPrice, 0));
@@ -138,7 +162,6 @@ export async function saleRoutes(app: FastifyInstance) {
     // Never sell what the branch does not have. The till already limits the basket
     // to what it last saw on the shelf; this catches a stale screen, and the
     // conditional decrement below catches two tills selling the last copy at once.
-    const offline = body.recordedOffline === true;
     const wanted = new Map<number, number>();
     for (const i of body.items) wanted.set(i.bookId, (wanted.get(i.bookId) ?? 0) + i.quantity);
     const short = [...wanted].filter(([bookId, qty]) => (overrideByBook.get(bookId)?.quantity ?? 0) < qty);
@@ -161,7 +184,7 @@ export async function saleRoutes(app: FastifyInstance) {
           originBranchId: branchId,
           paymentMethod: body.paymentMethod,
           priceTier: body.priceTier,
-          mpesaRef: body.mpesaRef,
+          mpesaRef,
           subtotal,
           discount,
           discountReason: discount > 0 ? body.discountReason?.trim() || null : null,
@@ -270,6 +293,9 @@ export async function saleRoutes(app: FastifyInstance) {
       action: 'CREATE',
       details: { total, subtotal, discount, discountReason: body.discountReason ?? null, paymentMethod: body.paymentMethod, priceTier: body.priceTier, lines: body.items.length, ...(offline ? { recordedOffline: true } : {}) },
     });
+    if (mpesaFlag) {
+      await writeAudit(app.prisma, { ...actor(req), branchId, entity: 'sale', entityId: sale.id, action: 'MPESA_REF_FLAGGED', details: { ...mpesaFlag, recordedOffline: true } });
+    }
     if (oversold.length > 0) {
       await writeAudit(app.prisma, { ...actor(req), branchId, entity: 'sale', entityId: sale.id, action: 'OVERSOLD_OFFLINE', details: { lines: oversold } });
     }

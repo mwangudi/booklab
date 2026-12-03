@@ -67,7 +67,7 @@ function buildHtml(d: ReceiptData, logoSrc: string = PRINT_LOGO_BW_URL): string 
     )
     .join('');
 
-  const mpesaBlock = d.mpesaRef ? `<div class="row"><span>M-Pesa Ref</span><span>${esc(d.mpesaRef)}</span></div>` : '';
+  const mpesaBlock = d.mpesaRef ? `<div class="row"><span>M-Pesa code</span><span>${esc(d.mpesaRef)}</span></div>` : '';
   const cashBlock =
     d.paymentMethod === 'CASH' && d.cashGiven
       ? `<div class="row"><span>Cash</span><span>${money(d.cashGiven)}</span></div>` +

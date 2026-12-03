@@ -15,7 +15,7 @@ import { queueSale } from '../lib/offlineQueue';
 import { useCan } from '../lib/permissions';
 import type { Sale, Stock } from '../types';
 import { BranchSelect } from '../components/BranchSelect';
-import { Alert, Button, Card, EmptyState, Input, Modal, Pill } from '../components/ui';
+import { Alert, Button, Card, EmptyState, FormField, Input, Modal, Pill } from '../components/ui';
 import { Select2 } from '../components/Select2';
 import { cn } from '../lib/utils';
 import { matchesAny } from '../lib/search';
@@ -68,7 +68,11 @@ export default function PosPage() {
   const [method, setMethod] = useState<PaymentMethod>('CASH');
   const [tier, setTier] = useState<PriceTier>('RETAIL');
   const [phone, setPhone] = useState('');
+  const [mpesaCode, setMpesaCode] = useState('');
+  const [codeTried, setCodeTried] = useState(false);
   const [cashGiven, setCashGiven] = useState('');
+  /** A sale is only recorded after this second, deliberate click, so a stray tap can't ring one up. */
+  const [confirming, setConfirming] = useState(false);
   const [discount, setDiscount] = useState('');
   const [discountReason, setDiscountReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -79,6 +83,15 @@ export default function PosPage() {
   const stockPath = branchId ? `/api/stock/branch/${branchId}` : null;
   const { data: stock, loading, refresh } = useApi<Stock[]>(stockPath, [branchId]);
   const { data: mpesaCfg } = useApi<{ mock: boolean; env: string }>('/api/mpesa/config');
+  // No Daraja STK yet: the customer pays the till themselves and the cashier types the
+  // code from their SMS. Only a server that says STK is live gets the phone + push flow.
+  const stkLive = mpesaCfg != null && !mpesaCfg.mock;
+  // Safaricom transaction codes are 10 letters/digits, e.g. SLK4H7XY2Q.
+  const codeValid = /^[A-Z0-9]{10}$/.test(mpesaCode);
+  const codeError =
+    !mpesaCode ? (codeTried ? 'Enter the M-Pesa transaction code.' : null)
+    : codeValid ? null
+    : 'An M-Pesa code is 10 letters and digits.';
 
   const branch = branches?.find((b) => b.id === branchId) ?? null;
   const offline = useOffline();
@@ -94,6 +107,7 @@ export default function PosPage() {
   // Reset when the branch changes; clean up any in-flight M-Pesa poll on unmount.
   useEffect(() => {
     setCart([]);
+    setConfirming(false);
     setDone(null);
     stopPolling();
     setMpesa({ stage: 'idle' });
@@ -113,6 +127,7 @@ export default function PosPage() {
   // A discount belongs to one basket, so it never carries over to the next customer.
   const clearCart = () => {
     setCart([]);
+    setConfirming(false);
     setDiscount('');
     setDiscountReason('');
   };
@@ -220,6 +235,8 @@ export default function PosPage() {
       if (getReceiptSettings().autoPrint) printReceipt(receipt);
       setCart([]);
       setPhone('');
+      setMpesaCode('');
+      setCodeTried(false);
       setCashGiven('');
       setDiscount('');
       setDiscountReason('');
@@ -321,16 +338,29 @@ export default function PosPage() {
       setError('This device has been offline too long. Reconnect to the shop before selling again.');
       return;
     }
-    if (method === 'MPESA' && !offline.online) {
+    // A typed code needs no connection (the queued sale carries it); a push does.
+    if (method === 'MPESA' && stkLive && !offline.online) {
       setError('M-Pesa needs a connection. Take cash, or wait until you are back online.');
       return;
     }
-    if (method === 'MPESA') {
+    if (method === 'MPESA' && !stkLive && !codeValid) {
+      setCodeTried(true);
+      return;
+    }
+    setConfirming(true);
+  };
+
+  /** The cashier confirmed: push the M-Pesa prompt, or record the sale. */
+  const confirmSale = async () => {
+    // A second quick click must not ring the sale up twice.
+    if (submitting || cart.length === 0) return setConfirming(false);
+    setConfirming(false);
+    if (method === 'MPESA' && stkLive) {
       startMpesa();
       return;
     }
     try {
-      await finalizeSale();
+      await finalizeSale(method === 'MPESA' ? mpesaCode : undefined);
     } catch {
       /* error already surfaced */
     }
@@ -556,11 +586,24 @@ export default function PosPage() {
                 />
               </div>
 
-              {method === 'MPESA' && (
+              {method === 'MPESA' && !stkLive && (
+                <FormField label="M-Pesa transaction code" hint="Ask the customer for the M-Pesa message and type its code." error={codeError}>
+                  <Input
+                    placeholder="e.g. SLK4H7XY2Q"
+                    value={mpesaCode}
+                    onChange={(e) => setMpesaCode(e.target.value.replace(/\s+/g, '').toUpperCase())}
+                    autoCapitalize="characters"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="font-mono tracking-wider"
+                  />
+                </FormField>
+              )}
+
+              {method === 'MPESA' && stkLive && (
                 <div>
                   <label className="block text-xs font-medium text-muted-foreground mb-1">Customer M-Pesa number</label>
                   <Input inputMode="tel" placeholder="07XX XXX XXX" value={phone} onChange={(e) => setPhone(e.target.value)} />
-                  {mpesaCfg?.mock && <p className="text-[11px] text-[#8a5a00] mt-1">Test mode — payment will be simulated (no real STK push).</p>}
                 </div>
               )}
 
@@ -622,8 +665,10 @@ export default function PosPage() {
                 <span className="font-mono">{money(total)}</span>
               </div>
 
-              <Button className="w-full" size="md" onClick={checkout} loading={submitting} disabled={cart.length === 0 || offline.expired}>
-                {method === 'MPESA' ? (
+              <Button className="w-full" size="md" onClick={checkout} loading={submitting} disabled={cart.length === 0 || offline.expired || mpesa.stage !== 'idle'}>
+                {method === 'MPESA' && !stkLive ? (
+                  'Record M-Pesa sale'
+                ) : method === 'MPESA' ? (
                   <>
                     <Smartphone className="h-4 w-4" /> Charge via M-Pesa
                   </>
@@ -638,6 +683,56 @@ export default function PosPage() {
           </Card>
         </div>
       )}
+
+      {/* Second, deliberate click before anything is recorded. */}
+      <Modal
+        open={confirming}
+        onClose={() => setConfirming(false)}
+        title="Record this sale?"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setConfirming(false)}>
+              Go back
+            </Button>
+            <Button onClick={confirmSale} loading={submitting}>
+              {method === 'MPESA' && stkLive ? 'Yes, send M-Pesa prompt' : 'Yes, record sale'}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-2 text-sm">
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">Total</span>
+            <span className="font-mono text-base font-semibold">{money(total)}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">Items</span>
+            <span>{cart.reduce((n, l) => n + l.quantity, 0)} ({cart.length} product{cart.length === 1 ? '' : 's'})</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">Payment</span>
+            <span>{method === 'MPESA' ? 'M-Pesa' : method === 'CASH' ? 'Cash' : 'Card'}</span>
+          </div>
+          {method === 'MPESA' && !stkLive && (
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">M-Pesa code</span>
+              <span className="font-mono">{mpesaCode}</span>
+            </div>
+          )}
+          {method === 'CASH' && cashGiven && (
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Cash received · change</span>
+              <span className="font-mono">{money(num(cashGiven))} · {money(Math.max(0, change))}</span>
+            </div>
+          )}
+          {branch && (
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Branch</span>
+              <span>{branch.name}</span>
+            </div>
+          )}
+        </div>
+      </Modal>
 
       {/* M-Pesa STK push status */}
       <Modal

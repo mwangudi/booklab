@@ -215,7 +215,7 @@ export default function SalesPage() {
           <DataTable
             data={rows}
             columns={columns}
-            searchable={(r) => `${r.id} ${r.branch?.name ?? ''} ${r.user?.name ?? ''} ${r.paymentMethod}`}
+            searchable={(r) => `${r.id} ${r.branch?.name ?? ''} ${r.user?.name ?? ''} ${r.paymentMethod} ${r.mpesaRef ?? ''}`}
             searchPlaceholder="Search sales…"
             initialSort={{ key: 'date', dir: 'desc' }}
             emptyText="No sales in this period."
@@ -280,6 +280,7 @@ export default function SalesPage() {
               <div>
                 <div className="text-[11px] uppercase text-muted-foreground">Payment</div>
                 <Pill tone={paymentTone(selected.paymentMethod)}>{selected.paymentMethod}</Pill>
+                {selected.mpesaRef && <div className="mt-1 text-xs text-muted-foreground">M-Pesa code: <span className="font-mono text-foreground">{selected.mpesaRef}</span></div>}
               </div>
             </div>
             <div className="rounded-lg border border-border">

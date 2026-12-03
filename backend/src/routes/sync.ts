@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { authGuard, requireRole } from '../middleware/authGuard.js';
-import { auditRequest } from '../lib/audit.js';
+import { auditRequest, writeAudit } from '../lib/audit.js';
 import { highestInSeries, isRef, newRef } from '../lib/docNumber.js';
 import { kenyaYear } from './invoices.js';
 
@@ -284,6 +284,12 @@ async function ingestSale(tx: Tx, uuid: string, data: Record<string, any>, allow
     items.push({ uuid: it.uuid, bookId, quantity: it.quantity, unitPrice: it.unitPrice, costPrice: it.costPrice ?? 0 });
   }
 
+  // A laptop only sees its own sales, so the same M-Pesa code used at two branches is
+  // caught here. The sale is kept as sent (the goods are gone) and flagged for the owner.
+  const mpesaRef = typeof data.mpesaRef === 'string' ? data.mpesaRef.replace(/\s+/g, '').toUpperCase() || null : null;
+  const reused =
+    data.paymentMethod === 'MPESA' && mpesaRef ? await tx.sale.findFirst({ where: { mpesaRef, voidedAt: null }, select: { id: true } }) : null;
+
   const created = await tx.sale.create({
     data: {
       uuid, branchId, userId, originBranchId: branchId,
@@ -293,7 +299,7 @@ async function ingestSale(tx: Tx, uuid: string, data: Record<string, any>, allow
       total: data.total,
       paymentMethod: data.paymentMethod ?? 'CASH',
       priceTier: data.priceTier ?? 'RETAIL',
-      mpesaRef: data.mpesaRef ?? null,
+      mpesaRef,
       createdAt: data.createdAt ? new Date(data.createdAt) : undefined,
       items: { create: items.map((r) => ({ uuid: r.uuid, bookId: r.bookId, quantity: r.quantity, unitPrice: r.unitPrice, costPrice: r.costPrice })) },
     },
@@ -308,6 +314,12 @@ async function ingestSale(tx: Tx, uuid: string, data: Record<string, any>, allow
     });
     await tx.stockMovement.create({
       data: { branchId, bookId: r.bookId, delta: -r.quantity, type: 'SALE', note: `Sale #${created.id}`, userId, originBranchId: branchId, createdAt: created.createdAt },
+    });
+  }
+  if (reused) {
+    await writeAudit(tx, {
+      userId, branchId, entity: 'sale', entityId: created.id, action: 'MPESA_REF_FLAGGED',
+      details: { mpesaRef, problem: 'duplicate', otherSaleId: reused.id, fromLaptop: true },
     });
   }
   return 'applied';
