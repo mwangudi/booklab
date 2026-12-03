@@ -18,7 +18,8 @@ export type Capability =
   | 'goods.receive'
   | 'product.create'
   | 'expense.manage'
-  | 'product.gridEdit';
+  | 'product.gridEdit'
+  | 'product.merge';
 
 /** Role defaults, used only for a session signed in before capabilities were sent. */
 const ROLE_DEFAULTS: Record<Role, Capability[] | 'all'> = {

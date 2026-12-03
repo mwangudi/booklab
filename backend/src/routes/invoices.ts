@@ -7,6 +7,7 @@ import { asVatMode, type InvoiceStatus } from '../lib/enums.js';
 import { auditRequest, diff } from '../lib/audit.js';
 import { SYNC_ROLE, enqueueOutbox, queueInvoice, queueCustomerPayment } from '../lib/outbox.js';
 import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries, seriesStem } from '../lib/docNumber.js';
+import { mergedProductProblem } from '../lib/mergedProducts.js';
 
 const customerSchema = z.object({
   name: z.string().min(1).max(160),
@@ -458,6 +459,8 @@ export async function invoiceRoutes(app: FastifyInstance) {
 
   app.post('/', { preHandler: requireCapability('invoice.create') }, async (req, reply) => {
     const body = invoiceSchema.parse(req.body);
+    const mergedProblem = await mergedProductProblem(app.prisma, body.items.map((i) => i.bookId));
+    if (mergedProblem) return reply.code(409).send({ error: mergedProblem });
     const customer = await app.prisma.customer.findUnique({ where: { id: body.customerId } });
     if (!customer) return reply.code(400).send({ error: 'Choose a valid customer.' });
 
@@ -507,6 +510,8 @@ export async function invoiceRoutes(app: FastifyInstance) {
     if (id == null) return reply.code(404).send({ error: 'Invoice not found' });
     if (!Number.isInteger(id)) return reply.code(400).send({ error: 'Invalid invoice id' });
     const body = invoiceUpdateSchema.parse(req.body);
+    const mergedProblem = await mergedProductProblem(app.prisma, (body.items ?? []).map((i) => i.bookId));
+    if (mergedProblem) return reply.code(409).send({ error: mergedProblem });
     const before = await app.prisma.invoice.findUnique({ where: { id }, include: { items: { orderBy: { sortOrder: 'asc' } } } });
     if (!before || before.deletedAt) return reply.code(404).send({ error: 'Invoice not found' });
     if (!ownsBranchRecord(req, before.branchId)) return reply.code(404).send({ error: 'Invoice not found' });

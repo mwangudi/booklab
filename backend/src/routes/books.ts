@@ -4,6 +4,7 @@ import { authGuard, requireRole, isAdmin } from '../middleware/authGuard.js';
 import { requireCapability } from '../middleware/permissions.js';
 import { auditRequest, diff } from '../lib/audit.js';
 import { skuSeries } from '../lib/skuSeries.js';
+import { SYNC_ROLE } from '../lib/outbox.js';
 
 const bookSchema = z.object({
   title: z.string().min(1),
@@ -35,6 +36,10 @@ const importItemSchema = z.object({
   priceSchool: z.number().nonnegative().nullable().optional(),
 });
 const importSchema = z.object({ items: z.array(importItemSchema).min(1).max(5000) });
+const mergeSchema = z.object({ intoId: z.number().int().positive() });
+
+/** A merge refused part-way: the transaction is rolled back and the message shown as is. */
+class MergeRefused extends Error {}
 
 export async function bookRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authGuard);
@@ -44,7 +49,7 @@ export async function bookRoutes(app: FastifyInstance) {
   app.get('/', async (req) => {
     const { q, archived } = req.query as { q?: string; archived?: string };
     const scope = archived === 'only' ? { NOT: { deletedAt: null } } : archived === 'all' ? {} : { deletedAt: null };
-    return app.prisma.book.findMany({
+    const books = await app.prisma.book.findMany({
       where: {
         ...scope,
         ...(q
@@ -56,6 +61,13 @@ export async function bookRoutes(app: FastifyInstance) {
       // 500 cap silently hid stock once the real price list was loaded.
       take: 5000,
     });
+    // Merged duplicates say which product they were folded into.
+    const intoIds = [...new Set(books.map((b) => b.mergedIntoId).filter((v): v is number => v != null))];
+    if (intoIds.length === 0) return books;
+    const into = new Map(
+      (await app.prisma.book.findMany({ where: { id: { in: intoIds } }, select: { id: true, sku: true, title: true } })).map((b) => [b.id, b]),
+    );
+    return books.map((b) => (b.mergedIntoId == null ? b : { ...b, mergedInto: into.get(b.mergedIntoId) ?? null }));
   });
 
   // The SKU series in use and the next free code in each, for the new-product form.
@@ -141,6 +153,8 @@ export async function bookRoutes(app: FastifyInstance) {
     const book = await app.prisma.book.findUnique({ where: { id } });
     if (!book) return reply.code(404).send({ error: 'Book not found' });
     if (!book.deletedAt) return reply.code(409).send({ error: 'This product is not archived.' });
+    // Its stock and history now live on the product it was merged into.
+    if (book.mergedIntoId != null) return reply.code(409).send({ error: 'This product was merged into another, so it cannot be restored. Use the product it was merged into.' });
     const restored = await app.prisma.book.update({ where: { id }, data: { deletedAt: null } });
     await auditRequest(app.prisma, req, {
       entity: 'book',
@@ -149,6 +163,126 @@ export async function bookRoutes(app: FastifyInstance) {
       details: { sku: book.sku, title: book.title },
     });
     return restored;
+  });
+
+  /**
+   * Merge a duplicate (`:id`) into the product kept (`intoId`). In one transaction:
+   * - each branch's stock of the duplicate is added to the kept product's, and the duplicate's set to 0;
+   * - its sales, stock movements, invoice, quotation, goods-received and request lines move to the
+   *   kept product, so reports show one product with the whole history;
+   * - the duplicate is archived and remembers where it went (`mergedIntoId`), so a laptop that
+   *   still sells it offline has the sale booked to the kept product when it syncs.
+   * The kept product's name, catalogue prices and category are unchanged. Where only the
+   * duplicate was stocked, the kept product takes its branch prices; the branch cost becomes the
+   * average of the two by quantity. Cannot be undone.
+   */
+  app.post('/:id/merge', { preHandler: requireCapability('product.merge') }, async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    if (!Number.isInteger(id)) return reply.code(400).send({ error: 'Invalid product id' });
+    const { intoId } = mergeSchema.parse(req.body ?? {});
+    if (intoId === id) return reply.code(400).send({ error: 'Choose a different product to merge into.' });
+    // A laptop's catalogue is the cloud's copy: a merge made there would be overwritten.
+    if (SYNC_ROLE === 'branch') return reply.code(409).send({ error: 'Merge products on the main website, not on a branch laptop.' });
+
+    type Shelf = {
+      id: number; branchId: number; bookId: number; quantity: number;
+      price: unknown; priceWholesale: unknown; priceSchool: unknown; costPrice: unknown;
+    };
+    const asNum = (v: unknown) => (v == null ? null : Number(v));
+    const runMerge = () =>
+      app.prisma.$transaction(async (tx) => {
+        const now = new Date();
+        // Shelves first, read and locked in one step, so a sale at this moment either
+        // finishes before the merge reads them or waits for it.
+        const shelves = await tx.$queryRaw<Shelf[]>`
+          SELECT id, branchId, bookId, quantity, price, priceWholesale, priceSchool, costPrice
+          FROM Stock WHERE bookId IN (${id}, ${intoId}) ORDER BY id FOR UPDATE`;
+
+        // Claim the duplicate: a second merge of it at the same moment finds nothing to claim.
+        const { count } = await tx.book.updateMany({
+          where: { id, deletedAt: null },
+          data: { deletedAt: now, mergedIntoId: intoId },
+        });
+        if (count === 0) throw new MergeRefused('This product is archived or already merged. Refresh the list.');
+        const dup = await tx.book.findUniqueOrThrow({ where: { id }, select: { id: true, sku: true, title: true, costPrice: true } });
+        const keep = await tx.book.findFirst({ where: { id: intoId, deletedAt: null }, select: { id: true, sku: true, title: true, costPrice: true } });
+        if (!keep) throw new MergeRefused('The product to keep is archived or no longer exists. Choose another.');
+        // Touch the kept product (locks its row, and tells laptops it changed).
+        await tx.book.update({ where: { id: keep.id }, data: { updatedAt: now } });
+
+        const branchNames = new Map((await tx.branch.findMany({ select: { id: true, name: true } })).map((b) => [b.id, b.name]));
+        const keptShelf = new Map(shelves.filter((s) => s.bookId === keep.id).map((s) => [s.branchId, s]));
+        const stockMoved: Array<{ branch: string; quantity: number; costPrice?: number }> = [];
+        for (const s of shelves.filter((x) => x.bookId === id)) {
+          const qty = Number(s.quantity);
+          const kept = keptShelf.get(s.branchId);
+          // What the units on each shelf cost, so profit on later sales stays right.
+          const dupCost = asNum(s.costPrice) ?? Number(dup.costPrice);
+          const keptCost = asNum(kept?.costPrice) ?? Number(keep.costPrice);
+          const keptQty = Math.max(Number(kept?.quantity ?? 0), 0);
+          const blended =
+            qty > 0 && dupCost !== keptCost ? Math.round(((keptQty * keptCost + qty * dupCost) / (keptQty + qty)) * 100) / 100 : null;
+          if (!kept) {
+            // The kept product was never stocked here: it takes the duplicate's shelf, prices included.
+            await tx.stock.create({
+              data: {
+                branchId: s.branchId, bookId: keep.id, quantity: qty,
+                price: asNum(s.price), priceWholesale: asNum(s.priceWholesale), priceSchool: asNum(s.priceSchool),
+                costPrice: blended ?? asNum(s.costPrice),
+              },
+            });
+          } else if (qty !== 0 || blended != null) {
+            await tx.stock.update({
+              where: { id: kept.id },
+              data: { quantity: { increment: qty }, ...(blended != null ? { costPrice: blended } : {}) },
+            });
+          }
+          if (qty !== 0) await tx.stock.update({ where: { id: s.id }, data: { quantity: 0 } });
+          stockMoved.push({ branch: branchNames.get(s.branchId) ?? String(s.branchId), quantity: qty, ...(blended != null ? { costPrice: blended } : {}) });
+        }
+
+        const move = { where: { bookId: id }, data: { bookId: keep.id } };
+        const [sales, movements, invoiceLines, quotationLines, receiptLines, requestLines] = [
+          (await tx.saleItem.updateMany(move)).count,
+          (await tx.stockMovement.updateMany(move)).count,
+          (await tx.invoiceItem.updateMany(move)).count,
+          (await tx.quotationItem.updateMany(move)).count,
+          (await tx.goodsReceiptItem.updateMany(move)).count,
+          (await tx.customerRequestItem.updateMany(move)).count,
+        ];
+        // Products merged into the duplicate earlier now point straight at the kept one.
+        await tx.book.updateMany({ where: { mergedIntoId: id }, data: { mergedIntoId: keep.id } });
+
+        const moved = { sales, movements, invoiceLines, quotationLines, receiptLines, requestLines };
+        const merged = { id: dup.id, sku: dup.sku, title: dup.title };
+        const into = { id: keep.id, sku: keep.sku, title: keep.title };
+        await auditRequest(tx, req, {
+          entity: 'book',
+          entityId: id,
+          action: 'MERGE',
+          details: { sku: dup.sku, title: dup.title, into, stockMoved, moved },
+        });
+        return { merged, into, stockMoved, moved };
+      });
+
+    try {
+      // A sale landing at the same instant can make MySQL pick the merge as a deadlock
+      // victim; nothing was written, so it is simply run again.
+      let result;
+      for (let attempt = 1; ; attempt++) {
+        try {
+          result = await runMerge();
+          break;
+        } catch (e) {
+          const deadlock = (e as { code?: string }).code === 'P2034' || /deadlock/i.test((e as Error).message ?? '');
+          if (!deadlock || attempt >= 3) throw e;
+        }
+      }
+      return result;
+    } catch (e) {
+      if (e instanceof MergeRefused) return reply.code(409).send({ error: e.message });
+      throw e;
+    }
   });
 
   // Bulk import/update the catalogue (e.g. from a CSV). Admin only: it rewrites catalogue
@@ -195,6 +329,11 @@ export async function bookRoutes(app: FastifyInstance) {
         const sku = it.sku?.trim();
         if (sku) {
           const existing = await app.prisma.book.findUnique({ where: { sku } });
+          if (existing?.mergedIntoId != null) {
+            const into = await app.prisma.book.findUnique({ where: { id: existing.mergedIntoId }, select: { sku: true } });
+            errors.push({ row: i + 1, error: `SKU ${sku} was merged into ${into?.sku ?? 'another product'}. Use that SKU.` });
+            continue;
+          }
           if (existing) {
             await app.prisma.book.update({ where: { sku }, data: patch });
             updated += 1;
@@ -203,7 +342,8 @@ export async function bookRoutes(app: FastifyInstance) {
             created += 1;
           }
         } else {
-          const existing = await app.prisma.book.findFirst({ where: { title: createData.title } });
+          // Never a merged duplicate: it shares its name with the product it went into.
+          const existing = await app.prisma.book.findFirst({ where: { title: createData.title, mergedIntoId: null } });
           if (existing) {
             await app.prisma.book.update({ where: { id: existing.id }, data: patch });
             updated += 1;

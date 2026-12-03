@@ -6,6 +6,7 @@ import { auditRequest } from '../lib/audit.js';
 import { SYNC_ROLE, queueQuotation } from '../lib/outbox.js';
 import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries } from '../lib/docNumber.js';
 import { cashierPriceProblem, itemFields, kenyaYear, lineTotalFits, priceLines, withFreshNumber, type LineInput } from './invoices.js';
+import { mergedProductProblem } from '../lib/mergedProducts.js';
 
 /**
  * Quotations: a price offer to a customer, made on its own (not from an invoice).
@@ -57,6 +58,8 @@ async function referenceProblem(
   if (ids.length) {
     const found = await prisma.book.count({ where: { id: { in: ids } } });
     if (found !== ids.length) return 'One of the products is no longer in the catalogue. Pick it again.';
+    const merged = await mergedProductProblem(prisma, ids);
+    if (merged) return merged;
   }
   if (branchId != null && !(await prisma.branch.findUnique({ where: { id: branchId }, select: { id: true } }))) {
     return 'Choose a valid branch.';

@@ -176,6 +176,9 @@ model Book {
   uuid      String     @unique @default(uuid())
   updatedAt DateTime   @updatedAt
   deletedAt DateTime?
+  /// Set when this product was merged into another as a duplicate. It stays archived, and
+  /// anything still naming it (a laptop's offline sale) is booked to that product instead.
+  mergedIntoId Int?
   stock     Stock[]
   saleItems SaleItem[]
   movements StockMovement[]

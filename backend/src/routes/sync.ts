@@ -248,6 +248,15 @@ type Tx = Prisma.TransactionClient;
 
 async function idByUuid(tx: Tx, model: 'branch' | 'user' | 'book' | 'customer' | 'supplier', uuid: string | null | undefined): Promise<number | null> {
   if (!uuid) return null;
+  if (model === 'book') {
+    // A product merged into another (a duplicate) hands its records to the one kept, so a
+    // laptop's offline sale of the old product lands on the product the shop now uses.
+    let row = await tx.book.findUnique({ where: { uuid }, select: { id: true, mergedIntoId: true } });
+    for (let hops = 0; row?.mergedIntoId != null && hops < 10; hops++) {
+      row = await tx.book.findUnique({ where: { id: row.mergedIntoId }, select: { id: true, mergedIntoId: true } });
+    }
+    return row?.id ?? null;
+  }
   const row = await (tx as any)[model].findUnique({ where: { uuid }, select: { id: true } });
   return row?.id ?? null;
 }

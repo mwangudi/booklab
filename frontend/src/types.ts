@@ -32,6 +32,10 @@ export interface Book {
   costPrice: Money;
   /** Set when the product has been archived (soft-deleted). */
   deletedAt?: string | null;
+  /** Set when this product was merged into another as a duplicate (it is then archived). */
+  mergedIntoId?: number | null;
+  /** The product it was merged into, sent with the archived list. */
+  mergedInto?: { id: number; sku: string; title: string } | null;
   createdAt?: string;
   uuid?: string;
 }

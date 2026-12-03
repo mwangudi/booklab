@@ -5,6 +5,7 @@ import { can, requireCapability } from '../middleware/permissions.js';
 import { SYNC_ROLE, enqueueOutbox, recordMovement } from '../lib/outbox.js';
 import { actor, auditRequest, writeAudit } from '../lib/audit.js';
 import { DUE_WINDOW_DAYS, FULL_COUNT_SHARE, daysUntil, nextDueAfter, scheduleStatus, startOfDay, type Frequency } from '../lib/stockTakeSchedule.js';
+import { mergedProductProblem } from '../lib/mergedProducts.js';
 
 const stockSetSchema = z.object({ branchId: z.number().int(), bookId: z.number().int(), quantity: z.number().int(), note: z.string().max(200).optional() });
 // Any price omitted is left as it was; an explicit null clears it back to the
@@ -188,6 +189,8 @@ export async function stockRoutes(app: FastifyInstance) {
   app.put('/', { preHandler: requireCapability('stock.quantity.edit') }, async (req, reply) => {
     const body = stockSetSchema.parse(req.body);
     const branchId = enforceWriteBranch(req, reply, body.branchId);
+    const mergedProblem = await mergedProductProblem(app.prisma, [body.bookId]);
+    if (mergedProblem) return reply.code(409).send({ error: mergedProblem });
 
     const blocked = await adjustBlockedReason(req, branchId, body.bookId);
     if (blocked) {
@@ -288,6 +291,8 @@ export async function stockRoutes(app: FastifyInstance) {
   app.post('/intake', { preHandler: requireCapability('stock.intake') }, async (req, reply) => {
     const body = intakeSchema.parse(req.body);
     const branchId = enforceWriteBranch(req, reply, body.branchId);
+    const mergedProblem = await mergedProductProblem(app.prisma, [body.bookId]);
+    if (mergedProblem) return reply.code(409).send({ error: mergedProblem });
     const result = await app.prisma.$transaction(async (tx) => {
       await recordMovement(tx, { branchId, bookId: body.bookId, delta: body.quantity, type: 'INTAKE', userId: req.user.id });
       const stock = await tx.stock.upsert({
@@ -335,8 +340,14 @@ export async function stockRoutes(app: FastifyInstance) {
     const branchId = enforceWriteBranch(req, reply, body.branchId);
 
     const skus = body.items.map((i) => i.sku.trim());
-    const books = await app.prisma.book.findMany({ where: { sku: { in: skus } }, select: { id: true, sku: true } });
-    const bookBySku = new Map(books.map((b) => [b.sku, b.id]));
+    // A sheet printed before a merge can still list the duplicate's SKU: its count belongs on
+    // the product kept, which the sheet lists too, so the old line is reported, not applied.
+    const books = await app.prisma.book.findMany({ where: { sku: { in: skus } }, select: { id: true, sku: true, mergedIntoId: true } });
+    const keptSku = new Map(
+      (await app.prisma.book.findMany({ where: { id: { in: books.flatMap((b) => (b.mergedIntoId == null ? [] : [b.mergedIntoId])) } }, select: { id: true, sku: true } })).map((b) => [b.id, b.sku]),
+    );
+    const mergedNote = new Map(books.filter((b) => b.mergedIntoId != null).map((b) => [b.sku, `${b.sku} (merged into ${keptSku.get(b.mergedIntoId!) ?? 'another product'}: count it there)`]));
+    const bookBySku = new Map(books.filter((b) => b.mergedIntoId == null).map((b) => [b.sku, b.id]));
 
     const note = body.note?.trim() || `Stock take ${new Date().toISOString().slice(0, 10)}`;
     const results = {
@@ -355,7 +366,7 @@ export async function stockRoutes(app: FastifyInstance) {
       const sku = item.sku.trim();
       const bookId = bookBySku.get(sku);
       if (!bookId) {
-        results.unknown.push(sku);
+        results.unknown.push(mergedNote.get(sku) ?? sku);
         continue;
       }
       results.counted += 1;
@@ -525,6 +536,8 @@ export async function stockRoutes(app: FastifyInstance) {
    */
   app.post('/grid', { preHandler: requireCapability('product.gridEdit') }, async (req, reply) => {
     const body = gridSchema.parse(req.body);
+    const mergedProblem = await mergedProductProblem(app.prisma, body.rows.map((r) => r.bookId));
+    if (mergedProblem) return reply.code(409).send({ error: mergedProblem });
     const catalogue = body.branchId == null;
     if (catalogue && !isAdmin(req)) {
       return reply.code(403).send({ error: 'Catalogue prices apply to every branch, so only an administrator can change them. Choose your branch.' });
@@ -692,6 +705,8 @@ export async function stockRoutes(app: FastifyInstance) {
   // Move stock between branches. Recorded as a paired OUT/IN movement.
   app.post('/transfer', { preHandler: requireRole('ADMIN', 'MANAGER') }, async (req, reply) => {
     const body = transferSchema.parse(req.body);
+    const mergedProblem = await mergedProductProblem(app.prisma, [body.bookId]);
+    if (mergedProblem) return reply.code(409).send({ error: mergedProblem });
     if (body.fromBranchId === body.toBranchId) return reply.code(400).send({ error: 'Choose two different branches.' });
     // Managers may only send stock out of their own branch; admins may move any.
     const fromBranchId = enforceWriteBranch(req, reply, body.fromBranchId);

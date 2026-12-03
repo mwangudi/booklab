@@ -6,6 +6,7 @@ import type { GoodsReceiptStatus } from '../lib/enums.js';
 import { auditRequest, diff } from '../lib/audit.js';
 import { SYNC_ROLE, recordMovement, queueGoodsReceipt, queueSupplierPayment } from '../lib/outbox.js';
 import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries, seriesStem } from '../lib/docNumber.js';
+import { mergedProductProblem } from '../lib/mergedProducts.js';
 
 const supplierSchema = z.object({
   name: z.string().min(1).max(160),
@@ -169,6 +170,8 @@ export async function goodsReceiptRoutes(app: FastifyInstance) {
     const branchId = enforceWriteBranch(req, reply, body.branchId);
     const supplier = await app.prisma.supplier.findUnique({ where: { id: body.supplierId } });
     if (!supplier) return reply.code(400).send({ error: 'Choose a valid supplier.' });
+    const mergedProblem = await mergedProductProblem(app.prisma, body.items.map((i) => i.bookId));
+    if (mergedProblem) return reply.code(409).send({ error: mergedProblem });
 
     const books = await app.prisma.book.findMany({
       where: { id: { in: body.items.map((i) => i.bookId) } },
@@ -221,6 +224,8 @@ export async function goodsReceiptRoutes(app: FastifyInstance) {
 
     let totalCost: number | undefined;
     if (body.items) {
+      const mergedProblem = await mergedProductProblem(app.prisma, body.items.map((i) => i.bookId));
+      if (mergedProblem) return reply.code(409).send({ error: mergedProblem });
       const books = await app.prisma.book.findMany({
         where: { id: { in: body.items.map((i) => i.bookId) } },
         select: { id: true, title: true, unit: true },

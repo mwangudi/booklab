@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Archive, ArchiveRestore, BookOpen, CheckCircle2, Download, FileUp, Grid3x3, Pencil, Plus, Upload } from 'lucide-react';
+import { Archive, ArchiveRestore, BookOpen, CheckCircle2, Copy, Download, FileUp, GitMerge, Grid3x3, Pencil, Plus, Upload } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useApi } from '../lib/useApi';
 import { useAuth } from '../lib/auth';
@@ -15,6 +15,8 @@ import { DataTable, type Column } from '../components/DataTable';
 import { Alert, Button, Card, KpiCard, Loading, Modal, PageHeader, Pill, RowAction, RowActions, Td, Th } from '../components/ui';
 import { Select2 } from '../components/Select2';
 import { ProductGrid } from '../components/ProductGrid';
+import { MergeProductModal } from '../components/MergeProductModal';
+import { findDuplicates } from '../lib/duplicates';
 
 export default function ProductsPage() {
   const { canManage, isAdmin, branchId: myBranch } = useAuth();
@@ -25,6 +27,11 @@ export default function ProductsPage() {
   const [gridMode, setGridMode] = useState(false);
   const [gridDirty, setGridDirty] = useState(0);
   const [showArchived, setShowArchived] = useState(false);
+  // Merging duplicates: admins, and anyone they grant it to.
+  const canMerge = can('product.merge');
+  const [dupMode, setDupMode] = useState(false);
+  const [mergeTarget, setMergeTarget] = useState<Book | null>(null);
+  const [mergeNotice, setMergeNotice] = useState<string | null>(null);
   const { data: books, loading, refresh } = useApi<Book[]>(`/api/books${showArchived ? '?archived=only' : ''}`, [showArchived]);
   const [category, setCategory] = useState('');
 
@@ -124,7 +131,14 @@ export default function ProductsPage() {
     );
 
   const all = books ?? [];
-  const rows = useMemo(() => (category ? all.filter((b) => b.category === category) : all), [all, category]);
+  // Possible duplicates among live products: same words in any order, short forms evened out.
+  const dups = useMemo(() => (showArchived ? new Map() : findDuplicates(all)), [all, showArchived]);
+  const dupGroups = useMemo(() => new Set([...dups.values()].map((d) => d.group)).size, [dups]);
+  const showDups = dupMode && !showArchived;
+  const rows = useMemo(() => {
+    const inCategory = category ? all.filter((b) => b.category === category) : all;
+    return showDups ? inCategory.filter((b) => dups.has(b.id)) : inCategory;
+  }, [all, category, showDups, dups]);
   const catalogueValue = all.reduce((s, b) => s + num(b.unitPrice), 0);
   const categoriesUsed = new Set(all.map((b) => b.category).filter(Boolean)).size;
 
@@ -138,6 +152,11 @@ export default function ProductsPage() {
         <div>
           <div className="font-medium text-foreground">{b.title}</div>
           {b.author && <div className="text-[11px] text-muted-foreground">{b.author}</div>}
+          {b.mergedInto && (
+            <div className="text-[11px] text-muted-foreground">
+              Merged into {b.mergedInto.title} <span className="font-mono">({b.mergedInto.sku})</span>
+            </div>
+          )}
         </div>
       ),
     },    { key: 'sku', header: 'SKU', accessor: (b) => b.sku, sortable: true, render: (b) => <span className="font-mono text-xs">{b.sku}</span> },
@@ -192,7 +211,18 @@ export default function ProductsPage() {
     });
   }
 
-  if (canEditProducts) {
+  // Added last so the branch columns above keep their places.
+  if (showDups) {
+    columns.unshift({
+      key: 'dupSet',
+      header: 'Set',
+      accessor: (b) => dups.get(b.id)?.group ?? 0,
+      sortable: true,
+      render: (b) => <span className="font-mono text-xs text-muted-foreground">#{dups.get(b.id)?.group}</span>,
+    });
+  }
+
+  if (canEditProducts || canMerge) {
     columns.push({
       key: 'actions',
       header: '',
@@ -200,10 +230,21 @@ export default function ProductsPage() {
       render: (b) => (
         <RowActions>
           {b.deletedAt ? (
-            isAdmin && <RowAction onClick={() => restore(b)} icon={<ArchiveRestore className="h-4 w-4" />} label="Restore product" />
+            // A merged duplicate's stock and history live on the product kept: nothing to restore.
+            isAdmin && b.mergedIntoId == null && <RowAction onClick={() => restore(b)} icon={<ArchiveRestore className="h-4 w-4" />} label="Restore product" />
           ) : (
             <>
-              <RowAction to={`/products/${b.id}/edit`} icon={<Pencil className="h-4 w-4" />} label="Edit product" />
+              {canEditProducts && <RowAction to={`/products/${b.id}/edit`} icon={<Pencil className="h-4 w-4" />} label="Edit product" />}
+              {canMerge && (
+                <RowAction
+                  onClick={() => {
+                    setMergeTarget(b);
+                    setMergeNotice(null);
+                  }}
+                  icon={<GitMerge className="h-4 w-4" />}
+                  label="Merge into another product"
+                />
+              )}
               {/* Archiving takes a product off every branch's till, so it is an admin decision. */}
               {isAdmin && <RowAction
                 onClick={() => {
@@ -245,6 +286,11 @@ export default function ProductsPage() {
                 className="w-52"
               />
             )}
+            {canMerge && !showArchived && !gridMode && (
+              <Button variant={dupMode ? 'primary' : 'outline'} onClick={() => setDupMode((v) => !v)} aria-pressed={dupMode}>
+                <Copy className="h-4 w-4" /> {dupMode ? 'Show all' : `Duplicates${dupGroups ? ` (${dupGroups})` : ''}`}
+              </Button>
+            )}
             {canGridEdit && !showArchived && !gridMode && (
               <Button variant="outline" onClick={() => setGridMode(true)}>
                 <Grid3x3 className="h-4 w-4" /> Edit in grid
@@ -272,6 +318,24 @@ export default function ProductsPage() {
         <KpiCard label="Categories in use" value={fmt(categoriesUsed)} tone="purple" />
         <KpiCard label="Avg. retail price" value={money(all.length ? catalogueValue / all.length : 0)} tone="green" />
       </div>
+
+      {mergeNotice && (
+        <Alert tone="green">
+          <div className="flex items-start justify-between gap-3">
+            <span>{mergeNotice}</span>
+            <button type="button" className="text-xs underline shrink-0" onClick={() => setMergeNotice(null)}>
+              Dismiss
+            </button>
+          </div>
+        </Alert>
+      )}
+      {showDups && (
+        <Alert tone="blue">
+          Products whose names have the same words, in any order (“EX BK” and “EXE BOOK” count as the same). Products in the
+          same set are listed together. Use <GitMerge className="inline h-3.5 w-3.5" /> on the duplicate to merge it into
+          the one you keep. A name that differs by one word (a brand, a colour) is treated as a different product.
+        </Alert>
+      )}
 
       <Card className="p-4">
         {/* Only the first load shows the spinner: a refresh after saving the grid must
@@ -308,12 +372,14 @@ export default function ProductsPage() {
           </div>
         ) : (
           <DataTable
+            // Duplicates sort by set so the copies of one product sit together.
+            key={showDups ? 'dups' : 'all'}
             data={rows}
             columns={columns}
             searchable={(b) => `${b.title} ${b.author ?? ''} ${b.sku} ${b.isbn ?? ''} ${b.category ?? ''}`}
             searchPlaceholder="Search title, author, SKU, ISBN…"
-            initialSort={{ key: 'title', dir: 'asc' }}
-            emptyText="No products yet. Add your first product to get started."
+            initialSort={showDups ? { key: 'dupSet', dir: 'asc' } : { key: 'title', dir: 'asc' }}
+            emptyText={showDups ? 'No likely duplicates found.' : 'No products yet. Add your first product to get started.'}
             pageSize={12}
             rowKey={(b) => b.id}
             rightSlot={
@@ -440,6 +506,18 @@ export default function ProductsPage() {
           )}
         </div>
       </Modal>
+      <MergeProductModal
+        source={mergeTarget}
+        books={all}
+        suggested={mergeTarget ? dups.get(mergeTarget.id)?.others : undefined}
+        onClose={() => setMergeTarget(null)}
+        onMerged={(message) => {
+          setMergeTarget(null);
+          setMergeNotice(message);
+          refresh();
+          if (branchId) refreshStock();
+        }}
+      />
       <Modal
         open={!!archiveTarget}
         onClose={() => setArchiveTarget(null)}

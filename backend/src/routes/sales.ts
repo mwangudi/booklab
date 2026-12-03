@@ -115,12 +115,32 @@ export async function saleRoutes(app: FastifyInstance) {
       }
     }
 
+    // A sale the till recorded offline may name a product merged since: book it to the
+    // product kept rather than refuse it (the goods are already gone).
+    if (offline) {
+      for (const item of body.items) {
+        let row = await app.prisma.book.findUnique({ where: { id: item.bookId }, select: { id: true, mergedIntoId: true } });
+        for (let hops = 0; row?.mergedIntoId != null && hops < 10; hops++) {
+          row = await app.prisma.book.findUnique({ where: { id: row.mergedIntoId }, select: { id: true, mergedIntoId: true } });
+        }
+        if (row) item.bookId = row.id;
+      }
+    }
+
     // Snapshot each book's current cost for accurate historical P&L.
     const books = await app.prisma.book.findMany({
       where: { id: { in: body.items.map((i) => i.bookId) } },
-      select: { id: true, uuid: true, title: true, costPrice: true, unitPrice: true, priceWholesale: true, priceSchool: true },
+      select: { id: true, uuid: true, title: true, costPrice: true, unitPrice: true, priceWholesale: true, priceSchool: true, mergedIntoId: true },
     });
     const bookById = new Map(books.map((b) => [b.id, b]));
+    // A till opened before a merge can still hold the duplicate: point the cashier at the product kept.
+    const merged = books.find((b) => b.mergedIntoId != null);
+    if (merged) {
+      const into = await app.prisma.book.findUnique({ where: { id: merged.mergedIntoId! }, select: { title: true, sku: true } });
+      return reply.code(409).send({
+        error: `${merged.title} was merged into ${into ? `${into.title} (${into.sku})` : 'another product'}. Remove it from the cart and add that product instead.`,
+      });
+    }
 
     // The till may charge above the configured price but never below it.
     const overrides = await app.prisma.stock.findMany({

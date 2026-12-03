@@ -22,6 +22,7 @@ export const CAPABILITIES = [
   'product.create',
   'expense.manage',
   'product.gridEdit',
+  'product.merge',
 ] as const;
 export type Capability = (typeof CAPABILITIES)[number];
 
@@ -40,14 +41,16 @@ export const CAPABILITY_LABELS: Record<Capability, { label: string; hint: string
   'product.create':      { label: 'Add or edit products',       hint: 'Change the shared catalogue (catalogue prices stay admin-only)' },
   'expense.manage':      { label: 'Manage expenses',            hint: 'Record and view branch expenses' },
   'product.gridEdit':    { label: 'Edit prices & stock in a grid', hint: 'Products page grid: retail, wholesale and school prices and quantities for their branch' },
+  'product.merge':       { label: 'Merge duplicate products',   hint: 'Fold a duplicate into another product: stock and history move, the duplicate is archived. Cannot be undone' },
 };
 
 /** What each role gets unless a person is given an exception. Cashier defaults keep
  *  what cashiers could already do, plus seeing customers and raising invoices. */
 const ROLE_DEFAULTS: Record<string, Capability[]> = {
   ADMIN: [...CAPABILITIES],
-  // The products grid rewrites prices and stock in bulk: admins only, unless granted.
-  MANAGER: CAPABILITIES.filter((c) => c !== 'product.gridEdit'),
+  // The products grid rewrites prices and stock in bulk, and a merge cannot be undone:
+  // admins only, unless granted.
+  MANAGER: CAPABILITIES.filter((c) => c !== 'product.gridEdit' && c !== 'product.merge'),
   CASHIER: ['customer.view', 'invoice.create', 'price.edit', 'stock.quantity.edit', 'stock.intake'],
 };
 
