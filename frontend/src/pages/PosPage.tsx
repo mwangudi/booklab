@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Loader2, Minus, Plus, Printer, Search, ShoppingCart, Smartphone, Trash2, XCircle } from 'lucide-react';
+import { CheckCircle2, LayoutGrid, List, Loader2, Minus, Plus, Printer, Search, ShoppingCart, Smartphone, Trash2, XCircle } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useApi } from '../lib/useApi';
 import { useAuth } from '../lib/auth';
@@ -64,6 +64,42 @@ export default function PosPage() {
   const { data: branches } = useBranches();
   const [branchId, setBranchId] = useState<number | null>(isAdmin ? null : myBranch);
   const [search, setSearch] = useState('');
+  // Products as a list (full names, one per row) or as cards. The till remembers the choice.
+  const [view, setView] = useState<'list' | 'grid'>(() => {
+    try {
+      return localStorage.getItem('pos.productView') === 'grid' ? 'grid' : 'list';
+    } catch {
+      return 'list';
+    }
+  });
+  const changeView = (v: 'list' | 'grid') => {
+    setView(v);
+    try {
+      localStorage.setItem('pos.productView', v);
+    } catch {
+      /* the choice just isn't remembered */
+    }
+  };
+  const viewToggle = (
+    <div className="inline-flex shrink-0 rounded-lg border border-border bg-muted/40 p-0.5" role="group" aria-label="Product view">
+      {([['list', List, 'List'], ['grid', LayoutGrid, 'Grid']] as const).map(([v, Icon, label]) => (
+        <button
+          key={v}
+          type="button"
+          onClick={() => changeView(v)}
+          aria-pressed={view === v}
+          title={`${label} view`}
+          aria-label={`${label} view`}
+          className={cn(
+            'p-1.5 rounded-md transition-colors',
+            view === v ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground hover:bg-background',
+          )}
+        >
+          <Icon className="h-4 w-4" />
+        </button>
+      ))}
+    </div>
+  );
   const [cart, setCart] = useState<CartLine[]>([]);
   const [method, setMethod] = useState<PaymentMethod>('CASH');
   const [tier, setTier] = useState<PriceTier>('RETAIL');
@@ -432,9 +468,10 @@ export default function PosPage() {
                   </button>
                 ))}
               </div>
+              <div className="ml-auto">{viewToggle}</div>
             </div>
             ) : (
-              <div className="mb-4" />
+              <div className="mt-3 mb-4 flex justify-end">{viewToggle}</div>
             )}
 
             {loading ? (
@@ -442,32 +479,64 @@ export default function PosPage() {
             ) : filtered.length === 0 ? (
               <EmptyState icon={<Search className="h-8 w-8" />} title="No matching products" hint="Try a different search, or add the product to your catalogue." />
             ) : (
-              <div className="grid sm:grid-cols-2 xl:grid-cols-3 gap-2.5 max-h-[calc(100vh-260px)] overflow-y-auto pr-1">
+              <div
+                className={cn(
+                  'max-h-[calc(100vh-260px)] overflow-y-auto pr-1',
+                  view === 'grid' ? 'grid sm:grid-cols-2 xl:grid-cols-3 gap-2.5' : 'flex flex-col gap-1.5',
+                )}
+              >
                 {filtered.map((row, i) => {
                   const remaining = row.quantity - inCart(row.bookId);
                   const soldOut = remaining <= 0;
                   const topSeller = !search.trim() && i < 6 && (row.sold ?? 0) > 0;
+                  const tag = topSeller ? <Pill tone="amber">Top seller</Pill> : row.book.category && <Pill tone="blue">{row.book.category}</Pill>;
+                  const stock = (
+                    <span className={cn('text-[11px] whitespace-nowrap', soldOut ? 'text-[#9b2626]' : 'text-muted-foreground')}>
+                      {soldOut ? 'Out of stock' : `${fmt(remaining)} in stock`}
+                    </span>
+                  );
+                  const price = <span className="text-sm font-semibold font-mono text-foreground whitespace-nowrap">{money(tierPrice(row, tier))}</span>;
                   return (
                     <button
                       key={row.bookId}
                       onClick={() => addToCart(row)}
                       disabled={soldOut}
+                      title={row.book.title}
                       className={cn(
-                        'text-left rounded-lg border p-3 transition-colors',
+                        'text-left rounded-lg border transition-colors',
+                        view === 'grid' ? 'p-3 flex flex-col' : 'px-3 py-2 flex items-center gap-3',
                         soldOut ? 'border-border bg-muted/40 opacity-60 cursor-not-allowed' : 'border-border bg-card hover:border-primary hover:shadow-sm',
                       )}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="text-sm font-medium text-foreground line-clamp-2">{row.book.title}</span>
-                        {topSeller ? <Pill tone="amber">Top seller</Pill> : row.book.category && <Pill tone="blue">{row.book.category}</Pill>}
-                      </div>
-                      <div className="mt-1 text-[11px] text-muted-foreground font-mono">{row.book.sku}</div>
-                      <div className="mt-2 flex items-center justify-between">
-                        <span className="text-sm font-semibold font-mono text-foreground">{money(tierPrice(row, tier))}</span>
-                        <span className={cn('text-[11px]', soldOut ? 'text-[#9b2626]' : 'text-muted-foreground')}>
-                          {soldOut ? 'Out of stock' : `${fmt(remaining)} in stock`}
-                        </span>
-                      </div>
+                      {view === 'grid' ? (
+                        <>
+                          {/* The name has the card's whole width and is shown in full. */}
+                          <div className="text-sm font-medium text-foreground break-words">{row.book.title}</div>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="text-[11px] text-muted-foreground font-mono">{row.book.sku}</span>
+                            {tag}
+                          </div>
+                          {/* Pinned to the bottom so prices line up across a row whatever the name's length. */}
+                          <div className="mt-auto pt-2 flex items-center justify-between gap-2">
+                            {price}
+                            {stock}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-medium text-foreground break-words">{row.book.title}</div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className="text-[11px] text-muted-foreground font-mono">{row.book.sku}</span>
+                              {tag}
+                            </div>
+                          </div>
+                          <div className="shrink-0 flex flex-col items-end gap-0.5">
+                            {price}
+                            {stock}
+                          </div>
+                        </>
+                      )}
                     </button>
                   );
                 })}
