@@ -46,6 +46,11 @@ KES 482k sat unissued, and only one customer payment had ever been recorded.
 
 Deploy the cloud before laptops update: an older cloud refuses the new `salePayment` event.
 
+Deployed 5 Dec 2026 09:23 (cloud first, then pushed for the laptops). Database backup
+`/root/backups/nightly/booklab-20261205-092136.sql.gz`; rollback copies of the replaced
+files and both builds in `/root/deploy-bak-20261205-092136`, previous frontend in
+`frontend/dist_old_20261205-092258`. No database migration.
+
 ## 2026-11-29 (evening) — Invoice numbers follow the invoice date's year
 
 - An invoice's number now carries the year of its **invoice date**, not the year it was
