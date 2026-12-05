@@ -3,6 +3,49 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-05 — Correct a sale, follow invoices to payment, quicker goods received
+
+Why: in the first weeks of trading, 3 of 4 voided sales were till slips (cash rung up for
+an M-Pesa payment, items missed) that only the admin could undo, 8 invoice drafts worth
+KES 482k sat unissued, and only one customer payment had ever been recorded.
+
+### Correct a sale without starting over
+- **Fix payment** (Sales → a sale): switch cash, M-Pesa or card after the fact. The items,
+  amount and stock stay as they are. A cashier can fix their own sales from today; managers
+  and admins any sale at their branch. An M-Pesa code is checked as at the till (10
+  characters, not already on another sale). Logged as `PAYMENT_CORRECTED` with before and
+  after, and laptops send it to the cloud (`salePayment` sync event).
+- **Reopen in till**: voids the sale and opens the till with its items, payment and M-Pesa
+  code loaded, to add what was missed and record it again. The new sale's audit entry names
+  the sale it corrects. Managers and admins can reopen any sale; cashiers only their own,
+  within 30 minutes, once an admin grants **Reopen own sales in the till** (Administration →
+  Permissions). The basket is kept on the device until it is recorded or discarded, so a
+  refresh or a closed tab cannot lose it.
+
+### Invoices followed through to payment
+- Invoices show what has been received and what is still owed (under the total in the list,
+  and on the invoice with each payment), with **overdue** and **not issued** tags.
+- **Record payment** on the invoice and in the list replaces **Mark as paid**, which changed
+  the status without recording any money. The amount starts at what is owed.
+- A payment must match the invoice's customer and branch and cannot be more than is owed;
+  an invoice already marked paid owes nothing.
+- An invoice paid before delivery stays issued (so it can still be delivered) and becomes
+  paid on delivery. Reversing a payment re-opens a paid invoice.
+- Dashboard: **Invoices to follow up**: what customers owe, overdue invoices, and drafts
+  untouched for 3+ days.
+
+### Goods received
+- Type a product name, code or ISBN and press Enter to add it; the same product again adds
+  one more. The receiving branch starts as your own.
+- **Receive into stock** saves and posts a new delivery in one step.
+
+### Backups
+- `deploy/booklab-offsite.sh` copies each night's dump to DigitalOcean Spaces with curl
+  (nothing to install). Not switched on yet: it needs a Spaces bucket and key (see the
+  script's header).
+
+Deploy the cloud before laptops update: an older cloud refuses the new `salePayment` event.
+
 ## 2026-11-29 (evening) — Invoice numbers follow the invoice date's year
 
 - An invoice's number now carries the year of its **invoice date**, not the year it was

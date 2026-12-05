@@ -66,9 +66,9 @@ These are in [GO-LIVE.md](GO-LIVE.md) with the detail, but in short:
 
 | | |
 |---|---|
-| **Nightly database backup** | **not configured — blocking** |
-| Security headers in nginx | missing |
-| Services bound to `0.0.0.0` | mitigated by `ufw`, worth tightening |
-| Domain | not registered |
+| Nightly database backup | done, 02:30, kept 30 days on the droplet; off-site copy to Spaces written (`deploy/booklab-offsite.sh`), waiting on a bucket and key |
+| Security headers in nginx | done (HSTS, nosniff, frame-ancestors) |
+| Services bound to `0.0.0.0` | done: the API listens on 127.0.0.1 only |
+| Domain | live at www.booklabbookshop.co.ke |
 | M-Pesa | still `MPESA_ENV=mock` |
 | Demo data | still live |

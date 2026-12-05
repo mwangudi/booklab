@@ -12,6 +12,7 @@ import { DataTable, type Column } from '../../components/DataTable';
 import { Alert, Button, Card, FormField, Input, KpiCard, Loading, PageHeader, Pill, RowAction, RowActions } from '../../components/ui';
 import { Select2 } from '../../components/Select2';
 import { invoicePath } from '../../lib/invoiceLink';
+import { RecordPaymentModal, type PayableInvoice } from '../../components/RecordPaymentModal';
 
 const STATUS_TONE: Record<string, 'green' | 'red' | 'amber' | 'blue' | 'purple' | 'gray'> = {
   DRAFT: 'gray',
@@ -20,6 +21,12 @@ const STATUS_TONE: Record<string, 'green' | 'red' | 'amber' | 'blue' | 'purple' 
   PAID: 'green',
   CANCELLED: 'red',
 };
+
+/** Days a draft may sit before the list calls it out. */
+const DRAFT_DAYS = 3;
+const startOfToday = () => new Date(new Date().toDateString());
+const isOverdue = (r: Invoice) => !!r.dueDate && (r.balance ?? 0) > 0 && new Date(r.dueDate) < startOfToday();
+const isOldDraft = (r: Invoice) => r.status === 'DRAFT' && Date.now() - new Date(r.updatedAt ?? r.issueDate).getTime() > DRAFT_DAYS * 86_400_000;
 
 // School supply is termly, so year-to-date is a more useful default than this month.
 const startOfYear = () => `${new Date().getFullYear()}-01-01`;
@@ -32,6 +39,7 @@ export default function InvoicesPage() {
   const [to, setTo] = useState(today());
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
+  const [paying, setPaying] = useState<PayableInvoice | null>(null);
 
   const query = useMemo(() => {
     const p = new URLSearchParams();
@@ -46,7 +54,10 @@ export default function InvoicesPage() {
   const rows = data ?? [];
 
   const billed = rows.filter((r) => r.status !== 'DRAFT' && r.status !== 'CANCELLED').reduce((s, r) => s + num(r.total), 0);
-  const unpaid = rows.filter((r) => r.status === 'ISSUED' || r.status === 'DELIVERED').reduce((s, r) => s + num(r.total), 0);
+  // What is actually still owed: part payments come off.
+  const unpaid = rows.reduce((s, r) => s + (r.balance ?? 0), 0);
+  const overdue = rows.filter(isOverdue);
+  const oldDrafts = rows.filter(isOldDraft);
 
   /** The list is summary-only, so fetch the full invoice before printing. */
   const printDoc = async (id: number, kind: 'invoice' | 'delivery') => {
@@ -95,12 +106,32 @@ export default function InvoicesPage() {
     { key: 'date', header: 'Date', accessor: (r) => r.issueDate, sortable: true, render: (r) => dateShort(r.issueDate) },
     { key: 'due', header: 'Due', render: (r) => (r.dueDate ? dateShort(r.dueDate) : '—') },
     { key: 'items', header: 'Items', align: 'right', render: (r) => fmt(r._count?.items ?? 0) },
-    { key: 'total', filter: 'range', header: 'Total', align: 'right', accessor: (r) => num(r.total), sortable: true, render: (r) => <span className="font-mono font-semibold">{money(r.total)}</span> },
+    {
+      key: 'total', filter: 'range', header: 'Total', align: 'right', accessor: (r) => num(r.total), sortable: true,
+      // What is still owed sits under the total, so the table keeps its width on a laptop.
+      render: (r) => (
+        <div>
+          <div className="font-mono font-semibold">{money(r.total)}</div>
+          {(r.balance ?? 0) > 0 && (r.balance ?? 0) < num(r.total) - 0.005 && (
+            <div className="text-[11px] text-[#8a5a00] font-mono">owed {money(r.balance ?? 0)}</div>
+          )}
+          {(r.balance ?? 0) > 0 && (r.balance ?? 0) >= num(r.total) - 0.005 && <div className="text-[11px] text-muted-foreground">nothing paid</div>}
+        </div>
+      ),
+    },
     {
       key: 'status',
       header: 'Status',
       accessor: (r) => r.status,
-      render: (r) => <Pill tone={STATUS_TONE[r.status] ?? 'gray'}>{r.status.toLowerCase()}</Pill>,
+      filter: 'select',
+      filterValue: (r) => (isOverdue(r) ? 'Overdue' : isOldDraft(r) ? 'Draft (waiting)' : r.status.charAt(0) + r.status.slice(1).toLowerCase()),
+      render: (r) => (
+        <div className="flex flex-wrap gap-1">
+          <Pill tone={STATUS_TONE[r.status] ?? 'gray'}>{r.status.toLowerCase()}</Pill>
+          {isOverdue(r) && <Pill tone="red">overdue</Pill>}
+          {isOldDraft(r) && <Pill tone="amber">not issued</Pill>}
+        </div>
+      ),
     },
     {
       key: 'actions',
@@ -109,6 +140,13 @@ export default function InvoicesPage() {
       render: (r) => (
         <RowActions>
           <RowAction to={invoicePath(r)} icon={<Eye className="h-4 w-4" />} label={r.status === 'DRAFT' ? 'Edit invoice' : 'View invoice'} />
+          {(r.balance ?? 0) > 0 && can('payment.record') && (
+            <RowAction
+              onClick={() => setPaying({ id: r.id, number: r.number, customerId: r.customerId, customerName: r.customer?.name, total: num(r.total), balance: r.balance ?? 0 })}
+              icon={<Wallet className="h-4 w-4" />}
+              label="Record payment"
+            />
+          )}
           <RowAction onClick={() => printDoc(r.id, 'invoice')} disabled={busy === r.id} icon={<Receipt className="h-4 w-4" />} label="Print invoice" />
           <RowAction onClick={() => printDoc(r.id, 'delivery')} disabled={busy === r.id} icon={<Truck className="h-4 w-4" />} label="Print delivery note" />
           {/* Drafts can be thrown away by whoever raises invoices; cancelling an issued one is a manager's call. */}
@@ -162,11 +200,34 @@ export default function InvoicesPage() {
         </div>
       </Card>
 
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard label="Invoices" value={fmt(rows.length)} tone="blue" icon={<FileText className="h-4 w-4" />} />
         <KpiCard label="Billed in period" value={money(billed)} tone="purple" />
-        <KpiCard label="Awaiting payment" value={money(unpaid)} tone={unpaid > 0 ? 'amber' : 'green'} />
+        <KpiCard label="Still owed" value={money(unpaid)} tone={unpaid > 0 ? 'amber' : 'green'} sub={overdue.length > 0 ? `${overdue.length} overdue` : undefined} />
+        <KpiCard
+          label={`Drafts waiting ${DRAFT_DAYS}+ days`}
+          value={fmt(oldDrafts.length)}
+          tone={oldDrafts.length > 0 ? 'amber' : 'green'}
+          sub={oldDrafts.length > 0 ? `${money(oldDrafts.reduce((s, r) => s + num(r.total), 0))} not yet issued` : undefined}
+        />
       </div>
+
+      {(overdue.length > 0 || oldDrafts.length > 0) && (
+        <Alert tone="amber">
+          {overdue.length > 0 && (
+            <>
+              <b>{overdue.length} overdue</b> ({money(overdue.reduce((s, r) => s + (r.balance ?? 0), 0))}): record payments as they come in, or chase
+              the customers.{' '}
+            </>
+          )}
+          {oldDrafts.length > 0 && (
+            <>
+              <b>{oldDrafts.length} draft{oldDrafts.length === 1 ? '' : 's'}</b> untouched for {DRAFT_DAYS}+ days: issue{' '}
+              {oldDrafts.length === 1 ? 'it' : 'them'} or cancel {oldDrafts.length === 1 ? 'it' : 'them'}. Filter the Status column to find them.
+            </>
+          )}
+        </Alert>
+      )}
 
       <Card className="p-4">
         {loading ? (
@@ -193,6 +254,15 @@ export default function InvoicesPage() {
           />
         )}
       </Card>
+
+      <RecordPaymentModal
+        invoice={paying}
+        onClose={() => setPaying(null)}
+        onSaved={() => {
+          setPaying(null);
+          refresh();
+        }}
+      />
     </div>
   );
 }

@@ -1,19 +1,26 @@
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Ban, Download, Eye, FileText, Plus, Printer, ReceiptText } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Ban, Download, Eye, FileText, History, Plus, Printer, ReceiptText, Wallet } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useApi } from '../lib/useApi';
 import { useAuth } from '../lib/auth';
+import { useCan } from '../lib/permissions';
+import { PAYMENT_METHODS, type PaymentMethod } from '../lib/categories';
+import type { ReopenedSale } from './PosPage';
 import { dateTime, fmt, money, num, startOfMonth, today } from '../lib/format';
 import { reprintSale } from '../lib/reprint';
 import { downloadCsv, downloadPdfReport } from '../lib/reportExport';
 import type { Sale } from '../types';
 import { BranchSelect } from '../components/BranchSelect';
 import { DataTable, type Column } from '../components/DataTable';
-import { Alert, Button, Card, FormField, Input, KpiCard, Loading, Modal, PageHeader, Pill, RowAction, RowActions, Table, Td, Th } from '../components/ui';
+import { Alert, Button, Card, FormField, Input, KpiCard, Loading, Modal, PageHeader, Pill, RowAction, RowActions, Select, Table, Td, Th } from '../components/ui';
 
 const paymentTone = (m: string) => (m === 'MPESA' ? 'green' : m === 'CARD' ? 'purple' : 'blue');
 const isVoid = (s: Sale) => !!s.voidedAt;
+const METHOD_LABEL: Record<PaymentMethod, string> = { CASH: 'Cash', MPESA: 'M-Pesa', CARD: 'Card' };
+/** Matches the server: a cashier may reopen their own sale for this long. */
+const REOPEN_WINDOW_MIN = 30;
+const isToday = (iso: string) => new Date(iso).toDateString() === new Date().toDateString();
 
 export default function SalesPage() {
   const { isAdmin, canManage, user } = useAuth();
@@ -26,6 +33,77 @@ export default function SalesPage() {
   const [voiding, setVoiding] = useState(false);
   const [voidError, setVoidError] = useState<string | null>(null);
   const [reprinting, setReprinting] = useState<number | null>(null);
+  const can = useCan();
+  const navigate = useNavigate();
+  // Fix payment: cash ↔ M-Pesa without voiding.
+  const [payTarget, setPayTarget] = useState<Sale | null>(null);
+  const [payMethod, setPayMethod] = useState<PaymentMethod>('MPESA');
+  const [payCode, setPayCode] = useState('');
+  const [payReason, setPayReason] = useState('');
+  const [paySaving, setPaySaving] = useState(false);
+  const [payError, setPayError] = useState<string | null>(null);
+  // Reopen in till: void, then load the basket back into the till.
+  const [reopenTarget, setReopenTarget] = useState<Sale | null>(null);
+  const [reopenReason, setReopenReason] = useState('');
+  const [reopening, setReopening] = useState(false);
+  const [reopenError, setReopenError] = useState<string | null>(null);
+
+  // What the server allows, so a cashier only sees buttons that will work.
+  const canFixPayment = (r: Sale) => !isVoid(r) && (canManage || (r.userId === user?.id && isToday(r.createdAt)));
+  const canReopen = (r: Sale) =>
+    !isVoid(r) &&
+    (canManage || (can('sale.reopen') && r.userId === user?.id && Date.now() - new Date(r.createdAt).getTime() <= REOPEN_WINDOW_MIN * 60_000));
+
+  const openPayFix = (sale: Sale) => {
+    setPayTarget(sale);
+    setPayMethod(sale.paymentMethod === 'MPESA' ? 'CASH' : 'MPESA');
+    setPayCode('');
+    setPayReason('');
+    setPayError(null);
+  };
+
+  const savePayFix = async () => {
+    if (!payTarget) return;
+    const code = payCode.replace(/\s+/g, '').toUpperCase();
+    if (payMethod === 'MPESA' && !/^[A-Z0-9]{10}$/.test(code)) return setPayError('An M-Pesa code is 10 letters and digits.');
+    if (payReason.trim().length < 3) return setPayError('Give a reason of at least 3 characters.');
+    setPaySaving(true);
+    setPayError(null);
+    try {
+      await api.patch(`/api/sales/${payTarget.id}/payment`, {
+        paymentMethod: payMethod,
+        mpesaRef: payMethod === 'MPESA' ? code : undefined,
+        reason: payReason.trim(),
+      });
+      setPayTarget(null);
+      setSelected(null);
+      refresh();
+    } catch (err) {
+      setPayError(err instanceof ApiError ? err.message : 'Could not change the payment.');
+    } finally {
+      setPaySaving(false);
+    }
+  };
+
+  const openReopen = (sale: Sale) => {
+    setReopenTarget(sale);
+    setReopenReason('');
+    setReopenError(null);
+  };
+
+  const confirmReopen = async () => {
+    if (!reopenTarget) return;
+    if (reopenReason.trim().length < 3) return setReopenError('Give a reason of at least 3 characters.');
+    setReopening(true);
+    setReopenError(null);
+    try {
+      const basket = await api.post<ReopenedSale>(`/api/sales/${reopenTarget.id}/reopen`, { reason: reopenReason.trim() });
+      navigate('/pos', { state: { reopen: basket } });
+    } catch (err) {
+      setReopenError(err instanceof ApiError ? err.message : 'Could not reopen this sale.');
+      setReopening(false);
+    }
+  };
 
   const query = useMemo(() => {
     const p = new URLSearchParams();
@@ -158,6 +236,12 @@ export default function SalesPage() {
             icon={<Printer className="h-4 w-4" />}
             label="Reprint receipt (duplicate copy)"
           />
+          {canFixPayment(r) && (
+            <RowAction onClick={() => openPayFix(r)} icon={<Wallet className="h-4 w-4" />} label="Fix payment (cash ↔ M-Pesa)" />
+          )}
+          {canReopen(r) && (
+            <RowAction onClick={() => openReopen(r)} icon={<History className="h-4 w-4" />} label="Reopen in till (add missed items)" />
+          )}
           {canManage && !isVoid(r) && (
             <RowAction onClick={() => openVoid(r)} icon={<Ban className="h-4 w-4" />} label="Void sale" tone="danger" />
           )}
@@ -240,6 +324,16 @@ export default function SalesPage() {
         footer={
           selected ? (
             <>
+              {canFixPayment(selected) && (
+                <Button variant="outline" onClick={() => openPayFix(selected)}>
+                  <Wallet className="h-4 w-4" /> Fix payment
+                </Button>
+              )}
+              {canReopen(selected) && (
+                <Button variant="outline" onClick={() => openReopen(selected)}>
+                  <History className="h-4 w-4" /> Reopen in till
+                </Button>
+              )}
               <Button variant="outline" onClick={() => printSale(selected)} loading={reprinting === selected.id}>
                 <Printer className="h-4 w-4" /> Reprint receipt
               </Button>
@@ -347,6 +441,92 @@ export default function SalesPage() {
                 onChange={(e) => setVoidReason(e.target.value)}
                 placeholder="e.g. Wrong item scanned, customer returned goods"
                 maxLength={200}
+              />
+            </FormField>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={!!payTarget}
+        onClose={() => setPayTarget(null)}
+        title={payTarget ? `Fix payment on sale #${payTarget.id}` : ''}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setPayTarget(null)}>
+              Cancel
+            </Button>
+            <Button onClick={savePayFix} loading={paySaving}>
+              <Wallet className="h-4 w-4" /> Save payment
+            </Button>
+          </>
+        }
+      >
+        {payTarget && (
+          <div className="space-y-4">
+            <Alert tone="blue">
+              Rung up as <b>{METHOD_LABEL[payTarget.paymentMethod as PaymentMethod] ?? payTarget.paymentMethod}</b>
+              {payTarget.mpesaRef ? <> (code <span className="font-mono">{payTarget.mpesaRef}</span>)</> : null} for {money(payTarget.total)}. The items,
+              amount and stock stay as they are; only how it was paid changes, and the change is logged against your account.
+            </Alert>
+            {payError && <Alert tone="red">{payError}</Alert>}
+            <FormField label="Paid by">
+              <Select value={payMethod} onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}>
+                {PAYMENT_METHODS.map((m) => (
+                  <option key={m} value={m}>
+                    {METHOD_LABEL[m]}
+                  </option>
+                ))}
+              </Select>
+            </FormField>
+            {payMethod === 'MPESA' && (
+              <FormField label="M-Pesa transaction code" hint="From the customer's SMS, e.g. SLK4H7XY2Q.">
+                <Input
+                  value={payCode}
+                  onChange={(e) => setPayCode(e.target.value.toUpperCase())}
+                  placeholder="10 letters and digits"
+                  maxLength={14}
+                  className="font-mono"
+                />
+              </FormField>
+            )}
+            <FormField label="Reason" hint="Required — shown in the audit trail.">
+              <Input value={payReason} onChange={(e) => setPayReason(e.target.value)} placeholder="e.g. Customer paid by M-Pesa, not cash" maxLength={150} />
+            </FormField>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={!!reopenTarget}
+        onClose={() => setReopenTarget(null)}
+        title={reopenTarget ? `Reopen sale #${reopenTarget.id} in the till` : ''}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setReopenTarget(null)}>
+              Cancel
+            </Button>
+            <Button onClick={confirmReopen} loading={reopening}>
+              <History className="h-4 w-4" /> Reopen in till
+            </Button>
+          </>
+        }
+      >
+        {reopenTarget && (
+          <div className="space-y-4">
+            <Alert tone="amber">
+              Sale #{reopenTarget.id} ({money(reopenTarget.total)}) will be <b>voided</b> and its {reopenTarget.items.reduce((a, i) => a + i.quantity, 0)} item(s)
+              returned to stock. The till then opens with the same items, payment and M-Pesa code, so you can add what was missed and record it as a
+              new sale. Both steps are logged against your account.
+            </Alert>
+            {reopenError && <Alert tone="red">{reopenError}</Alert>}
+            <FormField label="What needs correcting?" hint="Required — shown in the audit trail.">
+              <Input
+                autoFocus
+                value={reopenReason}
+                onChange={(e) => setReopenReason(e.target.value)}
+                placeholder="e.g. Two exercise books not captured"
+                maxLength={150}
               />
             </FormField>
           </div>

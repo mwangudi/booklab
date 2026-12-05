@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, Plus, Receipt, Save, Trash2, Truck } from 'lucide-react';
+import { ArrowLeft, Plus, Receipt, Save, Trash2, Truck, Wallet } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
 import { useApi } from '../../lib/useApi';
 import { useLocation } from 'react-router-dom';
 import { useCan } from '../../lib/permissions';
 import { useAuth } from '../../lib/auth';
-import { money, num, today } from '../../lib/format';
+import { dateShort, money, num, today } from '../../lib/format';
+import { titleCase } from '../../lib/categories';
 import { PRODUCT_UNITS } from '../../lib/categories';
 import { printDeliveryNote, printInvoice } from '../../lib/documents';
 import type { Book, Customer, Invoice, Stock } from '../../types';
@@ -14,6 +15,7 @@ import { BranchSelect, useBranches } from '../../components/BranchSelect';
 import { Alert, Button, Card, FormField, Input, Loading, Modal, PageHeader, Pill, SectionTitle, Textarea } from '../../components/ui';
 import { Select2 } from '../../components/Select2';
 import { invoicePath } from '../../lib/invoiceLink';
+import { RecordPaymentModal, type PayableInvoice } from '../../components/RecordPaymentModal';
 
 interface Line {
   /** Kept on screen only: a stable key, so removing a line doesn't hand its picker to the next. */
@@ -93,6 +95,7 @@ export default function InvoiceEditorPage() {
   }, [merged]);
   const [saving, setSaving] = useState(false);
   const [deliverOpen, setDeliverOpen] = useState(false);
+  const [paying, setPaying] = useState<PayableInvoice | null>(null);
   const [received, setReceived] = useState({ receivedBy: '', receivedIdNo: '', receivedDesignation: '' });
 
   // Items are picked from what the invoicing branch has on its shelf.
@@ -785,12 +788,53 @@ export default function InvoiceEditorPage() {
                 <Truck className="h-4 w-4" /> Confirm delivery
               </Button>
             )}
-            {invoice.status === 'DELIVERED' && can('payment.record') && (
-              <Button variant="outline" onClick={() => act(`/api/invoices/${invoice.id}/paid`, 'Could not mark paid.')} loading={saving}>
-                <CheckCircle2 className="h-4 w-4" /> Mark as paid
+            {(invoice.status === 'ISSUED' || invoice.status === 'DELIVERED') && can('payment.record') && (invoice.balance ?? 0) > 0 && (
+              <Button
+                variant="outline"
+                onClick={() =>
+                  setPaying({
+                    id: invoice.id,
+                    number: invoice.number,
+                    customerId: invoice.customerId,
+                    customerName: invoice.customer?.name,
+                    total: num(invoice.total),
+                    balance: invoice.balance ?? 0,
+                  })
+                }
+              >
+                <Wallet className="h-4 w-4" /> Record payment
               </Button>
             )}
           </div>
+          {invoice.status !== 'DRAFT' && invoice.status !== 'CANCELLED' && (
+            <div className="mt-4 space-y-2">
+              <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+                <span>
+                  <span className="text-muted-foreground">Received </span>
+                  <span className="font-mono">{money(invoice.paid ?? 0)}</span>
+                </span>
+                <span>
+                  <span className="text-muted-foreground">Still owed </span>
+                  <span className={(invoice.balance ?? 0) > 0 ? 'font-mono font-semibold text-foreground' : 'font-mono text-muted-foreground'}>
+                    {money(invoice.balance ?? 0)}
+                  </span>
+                </span>
+                {invoice.dueDate && (invoice.balance ?? 0) > 0 && new Date(invoice.dueDate) < new Date(new Date().toDateString()) && (
+                  <Pill tone="red">overdue since {dateShort(invoice.dueDate)}</Pill>
+                )}
+              </div>
+              {(invoice.payments?.length ?? 0) > 0 && (
+                <ul className="text-xs text-muted-foreground space-y-0.5">
+                  {invoice.payments!.map((p) => (
+                    <li key={p.id}>
+                      {dateShort(p.paidAt)} · {titleCase(p.method.replace('_', ' '))} · <span className="font-mono text-foreground">{money(p.amount)}</span>
+                      {p.reference ? <> · ref <span className="font-mono">{p.reference}</span></> : null}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
           {invoice.saleId && (
             <p className="mt-3 text-xs text-muted-foreground">
               Delivered goods were booked out as sale #{invoice.saleId}
@@ -800,6 +844,15 @@ export default function InvoiceEditorPage() {
           )}
         </Card>
       )}
+
+      <RecordPaymentModal
+        invoice={paying}
+        onClose={() => setPaying(null)}
+        onSaved={() => {
+          setPaying(null);
+          refresh();
+        }}
+      />
 
       <Modal
         open={deliverOpen}

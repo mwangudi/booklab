@@ -214,6 +214,12 @@ export interface Invoice {
   branch?: { id?: number; name: string; location?: string } | null;
   items?: InvoiceItem[];
   _count?: { items: number };
+  updatedAt?: string;
+  /** Received against this invoice so far (reversed payments excluded). */
+  paid?: number;
+  /** Still owed: nothing on a draft or a cancelled invoice. */
+  balance?: number;
+  payments?: Array<{ id: number; amount: Money; paidAt: string; method: string; reference: string | null; note: string | null }>;
 }
 
 export type QuotationStatus = 'DRAFT' | 'SENT' | 'ACCEPTED' | 'DECLINED';

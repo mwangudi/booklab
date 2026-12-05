@@ -351,6 +351,28 @@ export async function invoiceRoutes(app: FastifyInstance) {
     items: { orderBy: { sortOrder: 'asc' as const } },
   };
 
+  /** Money received against each invoice (reversed payments excluded). */
+  const paidByInvoice = async (ids: number[]): Promise<Map<number, number>> => {
+    if (ids.length === 0) return new Map();
+    const sums = await app.prisma.customerPayment.groupBy({
+      by: ['invoiceId'],
+      where: { invoiceId: { in: ids }, deletedAt: null },
+      _sum: { amount: true },
+    });
+    return new Map(sums.map((r) => [r.invoiceId as number, round2(n(r._sum.amount))]));
+  };
+
+  /**
+   * What is still owed on an invoice: nothing on a draft or a cancelled one, and nothing on
+   * one marked paid (the old "Mark as paid" button settled invoices with no payment row).
+   */
+  const balanceOf = (inv: { status: string; total: unknown }, paid: number) =>
+    inv.status === 'DRAFT' || inv.status === 'CANCELLED' || inv.status === 'PAID' ? 0 : Math.max(0, round2(n(inv.total) - paid));
+
+  /** Where an invoice stands once a payment is reversed: back to unpaid if it no longer covers the total. */
+  const unpaidStatus = (inv: { deliveredAt: Date | null; saleId: number | null }): InvoiceStatus =>
+    (inv.deliveredAt || inv.saleId ? 'DELIVERED' : 'ISSUED') as InvoiceStatus;
+
   /* --------------------------------------------------------- customers */
 
   app.get('/customers', { preHandler: requireAnyCapability('customer.view', 'invoice.create') }, async (req) => {
@@ -444,17 +466,67 @@ export async function invoiceRoutes(app: FastifyInstance) {
       include: { customer: true, branch: { select: { name: true } }, _count: { select: { items: true } } },
       orderBy: { issueDate: 'desc' },
       take: 500,
+    }).then(async (rows) => {
+      const paid = await paidByInvoice(rows.map((r) => r.id));
+      return rows.map((r) => ({ ...r, paid: paid.get(r.id) ?? 0, balance: balanceOf(r, paid.get(r.id) ?? 0) }));
     });
+  });
+
+  /**
+   * What needs chasing, for the dashboard: money still owed on issued and delivered
+   * invoices, those past their due date, and drafts left unissued for days.
+   */
+  app.get('/follow-up', { preHandler: requireAnyCapability('customer.view', 'invoice.create') }, async (req, reply) => {
+    const scoped = branchScope(req, reply, undefined);
+    const branchWhere = scoped == null ? {} : { OR: [{ branchId: scoped }, { branchId: null }] };
+    const DRAFT_DAYS = 3;
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const [open, drafts] = await Promise.all([
+      app.prisma.invoice.findMany({
+        where: { deletedAt: null, status: { in: ['ISSUED', 'DELIVERED'] as InvoiceStatus[] }, ...branchWhere },
+        select: { id: true, ref: true, number: true, status: true, total: true, dueDate: true, issueDate: true, customer: { select: { name: true } } },
+        orderBy: { issueDate: 'asc' },
+      }),
+      app.prisma.invoice.findMany({
+        where: { deletedAt: null, status: 'DRAFT' as InvoiceStatus, updatedAt: { lt: new Date(Date.now() - DRAFT_DAYS * 86_400_000) }, ...branchWhere },
+        select: { id: true, ref: true, number: true, total: true, issueDate: true, updatedAt: true, customer: { select: { name: true } } },
+        orderBy: { updatedAt: 'asc' },
+      }),
+    ]);
+    const paid = await paidByInvoice(open.map((i) => i.id));
+    const owing = open
+      .map((i) => ({ id: i.id, ref: i.ref, number: i.number, customer: i.customer.name, dueDate: i.dueDate, issueDate: i.issueDate, total: n(i.total), balance: balanceOf(i, paid.get(i.id) ?? 0) }))
+      .filter((i) => i.balance > 0);
+    const overdue = owing.filter((i) => i.dueDate && i.dueDate < startOfToday);
+    return {
+      owed: round2(owing.reduce((s, i) => s + i.balance, 0)),
+      owingCount: owing.length,
+      overdueTotal: round2(overdue.reduce((s, i) => s + i.balance, 0)),
+      overdue: overdue.slice(0, 8),
+      overdueCount: overdue.length,
+      draftDays: DRAFT_DAYS,
+      oldDrafts: drafts.slice(0, 8).map((d) => ({ id: d.id, ref: d.ref, number: d.number, customer: d.customer.name, total: n(d.total), updatedAt: d.updatedAt })),
+      oldDraftCount: drafts.length,
+      oldDraftTotal: round2(drafts.reduce((s, d) => s + n(d.total), 0)),
+    };
   });
 
   app.get('/:id', { preHandler: requireAnyCapability('customer.view', 'invoice.create') }, async (req, reply) => {
     const id = await invoiceIdFrom((req.params as { id: string }).id);
     if (id == null) return reply.code(404).send({ error: 'Invoice not found' });
     if (!Number.isInteger(id)) return reply.code(400).send({ error: 'Invalid invoice id' });
-    const inv = await app.prisma.invoice.findUnique({ where: { id }, include: withItems });
+    const inv = await app.prisma.invoice.findUnique({
+      where: { id },
+      include: {
+        ...withItems,
+        payments: { where: { deletedAt: null }, orderBy: { paidAt: 'asc' }, select: { id: true, amount: true, paidAt: true, method: true, reference: true, note: true } },
+      },
+    });
     if (!inv || inv.deletedAt) return reply.code(404).send({ error: 'Invoice not found' });
     if (!ownsBranchRecord(req, inv.branchId)) return reply.code(404).send({ error: 'Invoice not found' });
-    return inv;
+    const paid = round2(inv.payments.reduce((s, p) => s + n(p.amount), 0));
+    return { ...inv, paid, balance: balanceOf(inv, paid) };
   });
 
   app.post('/', { preHandler: requireCapability('invoice.create') }, async (req, reply) => {
@@ -876,6 +948,13 @@ export async function invoiceRoutes(app: FastifyInstance) {
       entity: 'invoice', entityId: id, branchId, action: 'DELIVER',
       details: { number: inv.number, total: n(inv.total), receivedBy: body.receivedBy ?? null, saleId: result.saleId },
     });
+    // Paid in advance: delivery completes it.
+    const paidSoFar = (await paidByInvoice([id])).get(id) ?? 0;
+    if (paidSoFar > 0 && paidSoFar + 0.01 >= n(result.total)) {
+      await app.prisma.invoice.update({ where: { id }, data: { status: 'PAID' } });
+      await queueInvoice(app.prisma, id);
+      return { ...result, status: 'PAID' };
+    }
     return result;
   });
 
@@ -925,6 +1004,27 @@ export async function invoiceRoutes(app: FastifyInstance) {
     const body = paymentSchema.parse(req.body);
     const customer = await app.prisma.customer.findUnique({ where: { id: body.customerId } });
     if (!customer) return reply.code(400).send({ error: 'Choose a valid customer.' });
+    // A payment against an invoice must belong to that invoice's customer and branch, and
+    // cannot pay more than is left on it (an overpayment goes on the account, unlinked).
+    if (body.invoiceId) {
+      const inv = await app.prisma.invoice.findUnique({ where: { id: body.invoiceId }, select: { id: true, number: true, customerId: true, branchId: true, status: true, total: true, deletedAt: true } });
+      if (!inv || inv.deletedAt || !ownsBranchRecord(req, inv.branchId)) return reply.code(404).send({ error: 'Invoice not found' });
+      if (inv.customerId !== body.customerId) return reply.code(400).send({ error: `Invoice ${inv.number} belongs to another customer.` });
+      if (inv.status === 'DRAFT' || inv.status === 'CANCELLED') {
+        return reply.code(409).send({ error: `Invoice ${inv.number} is ${inv.status.toLowerCase()}; issue it before taking payment.` });
+      }
+      if (inv.status === 'PAID') {
+        return reply.code(409).send({ error: `Invoice ${inv.number} is already paid. Record this on the customer's account instead.` });
+      }
+      const left = balanceOf(inv, (await paidByInvoice([inv.id])).get(inv.id) ?? 0);
+      if (body.amount > left + 0.01) {
+        return reply.code(400).send({
+          error: left <= 0
+            ? `Invoice ${inv.number} is already paid in full. Record this on the customer's account instead.`
+            : `Only ${left.toFixed(2)} is left on invoice ${inv.number}. Record the extra on the customer's account.`,
+        });
+      }
+    }
 
     const created = await app.prisma.customerPayment.create({
       data: {
@@ -943,9 +1043,11 @@ export async function invoiceRoutes(app: FastifyInstance) {
     // Settle the invoice automatically once it is fully covered.
     if (body.invoiceId) {
       const inv = await app.prisma.invoice.findUnique({ where: { id: body.invoiceId }, include: { payments: true } });
-      if (inv) {
+      // Only a delivered invoice becomes PAID: one paid in advance stays ISSUED so it can still
+      // be delivered (delivery refuses a PAID invoice), and delivery settles it afterwards.
+      if (inv && inv.status === 'DELIVERED') {
         const paid = inv.payments.filter((p) => !p.deletedAt).reduce((s, p) => s + n(p.amount), 0);
-        if (paid + 0.01 >= n(inv.total) && inv.status !== 'PAID' && inv.status !== 'CANCELLED') {
+        if (paid + 0.01 >= n(inv.total)) {
           await app.prisma.invoice.update({ where: { id: inv.id }, data: { status: 'PAID' } });
           await queueInvoice(app.prisma, inv.id);
         }
@@ -965,7 +1067,15 @@ export async function invoiceRoutes(app: FastifyInstance) {
     if (!pay || pay.deletedAt) return reply.code(404).send({ error: 'Payment not found' });
     await app.prisma.customerPayment.update({ where: { id }, data: { deletedAt: new Date() } });
     await queueCustomerPayment(app.prisma, id);
-    if (pay.invoiceId) await queueInvoice(app.prisma, pay.invoiceId);
+    if (pay.invoiceId) {
+      // An invoice settled by this payment is owed again once it is reversed.
+      const inv = await app.prisma.invoice.findUnique({ where: { id: pay.invoiceId }, select: { id: true, status: true, total: true, deliveredAt: true, saleId: true } });
+      if (inv?.status === 'PAID') {
+        const paid = (await paidByInvoice([inv.id])).get(inv.id) ?? 0;
+        if (paid + 0.01 < n(inv.total)) await app.prisma.invoice.update({ where: { id: inv.id }, data: { status: unpaidStatus(inv) } });
+      }
+      await queueInvoice(app.prisma, pay.invoiceId);
+    }
     await auditRequest(app.prisma, req, {
       entity: 'customer.payment', entityId: id, action: 'REVERSE', details: { amount: n(pay.amount) },
     });

@@ -31,6 +31,8 @@ const saleSchema = z.object({
    * till drops a refused sale, and the takings would vanish with it.
    */
   recordedOffline: z.boolean().optional(),
+  /** The sale this one replaces, when it was reopened in the till to be corrected. */
+  correctionOf: z.number().int().positive().optional(),
 });
 
 /** Raised inside the sale transaction when a line's stock ran out after the pre-check. */
@@ -38,10 +40,109 @@ class StockRaceError extends Error {}
 
 const voidSchema = z.object({ reason: z.string().trim().min(3).max(200) });
 
+const paymentFixSchema = z.object({
+  paymentMethod: z.enum(['CASH', 'MPESA', 'CARD']),
+  mpesaRef: z.string().optional(),
+  reason: z.string().trim().min(3).max(150),
+});
+
 /** Who rang a sale up. Never `user: true` — that would send the password hash. */
 const SALE_USER = { select: { id: true, name: true } } as const;
 
 const round2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
+
+/** How long after ringing a sale up a cashier may reopen it in the till. */
+const REOPEN_WINDOW_MIN = 30;
+
+/** Same calendar day on this machine's clock (the shop's time zone). */
+const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
+
+type Tx = Prisma.TransactionClient;
+
+/**
+ * Void a sale inside a transaction: claim it, return its stock, tell the cloud when on a
+ * laptop, and audit. Returns false when someone else voided it first.
+ */
+async function voidSaleTx(
+  tx: Tx,
+  sale: { id: number; uuid: string; branchId: number; total: Prisma.Decimal; items: Array<{ bookId: number; quantity: number }> },
+  userId: number,
+  reason: string,
+  auditAction: 'VOID' | 'REOPEN' = 'VOID',
+): Promise<boolean> {
+  // Claim the void inside the transaction. Two managers voiding at once would
+  // otherwise both pass the caller's check and return the stock twice.
+  const voidedAt = new Date();
+  const { count } = await tx.sale.updateMany({
+    where: { id: sale.id, voidedAt: null },
+    data: { voidedAt, voidedById: userId, voidReason: reason },
+  });
+  if (count === 0) return false;
+  for (const item of sale.items) {
+    await tx.stock.upsert({
+      where: { branchId_bookId: { branchId: sale.branchId, bookId: item.bookId } },
+      create: { branchId: sale.branchId, bookId: item.bookId, quantity: item.quantity },
+      update: { quantity: { increment: item.quantity } },
+    });
+    await tx.stockMovement.create({
+      data: {
+        branchId: sale.branchId,
+        bookId: item.bookId,
+        delta: item.quantity,
+        type: 'VOID',
+        note: `Void of sale #${sale.id}: ${reason}`,
+        userId,
+        originBranchId: sale.branchId,
+      },
+    });
+  }
+  // On a branch, tell the cloud: without this a void made on the laptop stayed
+  // there, and the cloud kept the revenue and never returned the stock. The event
+  // has its own id because the runner matches results by uuid and the sale's own
+  // event may be in the same batch.
+  if (SYNC_ROLE === 'branch') {
+    const voider = await tx.user.findUnique({ where: { id: userId }, select: { uuid: true } });
+    await enqueueOutbox(tx, 'saleVoid', randomUUID(), {
+      saleUuid: sale.uuid,
+      voidedByUuid: voider?.uuid ?? null,
+      reason,
+      voidedAt,
+    });
+  }
+  await writeAudit(tx, {
+    userId,
+    branchId: sale.branchId,
+    entity: 'sale',
+    entityId: sale.id,
+    action: auditAction,
+    details: { reason, total: Number(sale.total), items: sale.items.length },
+  });
+  return true;
+}
+
+/**
+ * Check an M-Pesa code typed at the till: until Daraja STK is live it is the only proof
+ * of payment, so it must look like a Safaricom code and must not pay for another sale.
+ * Returns the cleaned code, or an error for the cashier.
+ */
+async function checkMpesaRef(
+  prisma: FastifyInstance['prisma'],
+  raw: string | undefined,
+  exceptSaleId?: number,
+): Promise<{ ref: string | undefined; error?: string; status?: number; otherSaleId?: number }> {
+  const ref = raw?.replace(/\s+/g, '').toUpperCase() || undefined;
+  if (isMockMode() && !(ref && /^[A-Z0-9]{10}$/.test(ref))) {
+    return { ref, error: 'Enter the 10-character M-Pesa transaction code.', status: 400 };
+  }
+  if (ref) {
+    const used = await prisma.sale.findFirst({
+      where: { mpesaRef: ref, voidedAt: null, ...(exceptSaleId ? { id: { not: exceptSaleId } } : {}) },
+      select: { id: true },
+    });
+    if (used) return { ref, error: `That M-Pesa code is already on sale #${used.id}.`, status: 409, otherSaleId: used.id };
+  }
+  return { ref };
+}
 
 export async function saleRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authGuard);
@@ -80,17 +181,13 @@ export async function saleRoutes(app: FastifyInstance) {
     let mpesaRef = body.mpesaRef;
     let mpesaFlag: { mpesaRef: string | null; problem: string; otherSaleId?: number } | null = null;
     if (body.paymentMethod === 'MPESA') {
-      mpesaRef = body.mpesaRef?.replace(/\s+/g, '').toUpperCase() || undefined;
-      if (isMockMode() && !(mpesaRef && /^[A-Z0-9]{10}$/.test(mpesaRef))) {
-        if (!offline) return reply.code(400).send({ error: 'Enter the 10-character M-Pesa transaction code.' });
-        mpesaFlag = { mpesaRef: mpesaRef ?? null, problem: 'invalid' };
-      }
-      if (mpesaRef) {
-        const used = await app.prisma.sale.findFirst({ where: { mpesaRef, voidedAt: null }, select: { id: true } });
-        if (used) {
-          if (!offline) return reply.code(409).send({ error: `That M-Pesa code is already on sale #${used.id}.` });
-          mpesaFlag = { mpesaRef, problem: 'duplicate', otherSaleId: used.id };
-        }
+      const check = await checkMpesaRef(app.prisma, body.mpesaRef);
+      mpesaRef = check.ref;
+      if (check.error) {
+        if (!offline) return reply.code(check.status ?? 400).send({ error: check.error });
+        mpesaFlag = check.otherSaleId
+          ? { mpesaRef: mpesaRef ?? null, problem: 'duplicate', otherSaleId: check.otherSaleId }
+          : { mpesaRef: mpesaRef ?? null, problem: 'invalid' };
       }
     }
 
@@ -311,7 +408,11 @@ export async function saleRoutes(app: FastifyInstance) {
       entity: 'sale',
       entityId: sale.id,
       action: 'CREATE',
-      details: { total, subtotal, discount, discountReason: body.discountReason ?? null, paymentMethod: body.paymentMethod, priceTier: body.priceTier, lines: body.items.length, ...(offline ? { recordedOffline: true } : {}) },
+      details: {
+        total, subtotal, discount, discountReason: body.discountReason ?? null, paymentMethod: body.paymentMethod, priceTier: body.priceTier, lines: body.items.length,
+        ...(offline ? { recordedOffline: true } : {}),
+        ...(body.correctionOf ? { correctionOf: body.correctionOf } : {}),
+      },
     });
     if (mpesaFlag) {
       await writeAudit(app.prisma, { ...actor(req), branchId, entity: 'sale', entityId: sale.id, action: 'MPESA_REF_FLAGGED', details: { ...mpesaFlag, recordedOffline: true } });
@@ -369,61 +470,128 @@ export async function saleRoutes(app: FastifyInstance) {
     if (sale.voidedAt) return reply.code(409).send({ error: 'This sale has already been voided.' });
 
     const voided = await app.prisma.$transaction(async (tx) => {
-      // Claim the void inside the transaction. Two managers voiding at once would
-      // otherwise both pass the check above and return the stock twice.
-      const { count } = await tx.sale.updateMany({
-        where: { id, voidedAt: null },
-        data: { voidedAt: new Date(), voidedById: req.user.id, voidReason: reason },
-      });
-      if (count === 0) return null;
-      const updated = await tx.sale.findUniqueOrThrow({
+      if (!(await voidSaleTx(tx, sale, req.user.id, reason))) return null;
+      return tx.sale.findUniqueOrThrow({
         where: { id },
         include: { items: true, branch: true, user: SALE_USER, voidedBy: { select: { id: true, name: true } } },
       });
-      for (const item of sale.items) {
-        await tx.stock.upsert({
-          where: { branchId_bookId: { branchId: sale.branchId, bookId: item.bookId } },
-          create: { branchId: sale.branchId, bookId: item.bookId, quantity: item.quantity },
-          update: { quantity: { increment: item.quantity } },
-        });
-        await tx.stockMovement.create({
-          data: {
-            branchId: sale.branchId,
-            bookId: item.bookId,
-            delta: item.quantity,
-            type: 'VOID',
-            note: `Void of sale #${id}: ${reason}`,
-            userId: req.user.id,
-            originBranchId: sale.branchId,
-          },
-        });
-      }
-      // On a branch, tell the cloud: without this a void made on the laptop stayed
-      // there, and the cloud kept the revenue and never returned the stock. The event
-      // has its own id because the runner matches results by uuid and the sale's own
-      // event may be in the same batch.
-      if (SYNC_ROLE === 'branch') {
-        const voider = await tx.user.findUnique({ where: { id: req.user.id }, select: { uuid: true } });
-        await enqueueOutbox(tx, 'saleVoid', randomUUID(), {
-          saleUuid: sale.uuid,
-          voidedByUuid: voider?.uuid ?? null,
-          reason,
-          voidedAt: updated.voidedAt,
-        });
-      }
-      await writeAudit(tx, {
-        userId: req.user.id,
-        branchId: sale.branchId,
-        entity: 'sale',
-        entityId: id,
-        action: 'VOID',
-        details: { reason, total: Number(sale.total), items: sale.items.length },
-      });
-      return updated;
     });
     if (!voided) return reply.code(409).send({ error: 'This sale has already been voided.' });
 
     return voided;
+  });
+
+  // Correct how a sale was paid (rung up as cash but paid by M-Pesa, or the reverse)
+  // without voiding it. Nothing about the goods or the amount changes, so the person who
+  // rang it up may fix it the same day; managers and admins any sale in their reach.
+  app.patch('/:id/payment', async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    if (!Number.isInteger(id)) return reply.code(400).send({ error: 'Invalid sale id' });
+    const parsed = paymentFixSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: 'Choose a payment method and give a reason of at least 3 characters.' });
+    const body = parsed.data;
+
+    const sale = await app.prisma.sale.findUnique({ where: { id }, select: { id: true, uuid: true, branchId: true, userId: true, createdAt: true, voidedAt: true, paymentMethod: true, mpesaRef: true, total: true } });
+    if (!sale) return reply.code(404).send({ error: 'Sale not found' });
+    branchScope(req, reply, sale.branchId);
+    if (sale.voidedAt) return reply.code(409).send({ error: 'This sale was voided; its payment cannot be changed.' });
+    const manager = req.user.role === 'ADMIN' || req.user.role === 'MANAGER';
+    if (!manager && !(sale.userId === req.user.id && sameDay(sale.createdAt, new Date()))) {
+      return reply.code(403).send({ error: 'You can only correct the payment on your own sales from today. Ask a manager.' });
+    }
+
+    let mpesaRef: string | null = null;
+    if (body.paymentMethod === 'MPESA') {
+      // A correction is typed in by hand whether or not STK is live, so the code is checked always.
+      if (!/^[A-Z0-9]{10}$/.test(body.mpesaRef?.replace(/\s+/g, '').toUpperCase() ?? '')) {
+        return reply.code(400).send({ error: 'Enter the 10-character M-Pesa transaction code.' });
+      }
+      const check = await checkMpesaRef(app.prisma, body.mpesaRef, sale.id);
+      if (check.error) return reply.code(check.status ?? 400).send({ error: check.error });
+      mpesaRef = check.ref ?? null;
+    }
+    if (body.paymentMethod === sale.paymentMethod && mpesaRef === (sale.mpesaRef ?? null)) {
+      return reply.code(400).send({ error: 'That is already how this sale was paid.' });
+    }
+
+    const updated = await app.prisma.$transaction(async (tx) => {
+      const { count } = await tx.sale.updateMany({
+        where: { id, voidedAt: null },
+        data: { paymentMethod: body.paymentMethod, mpesaRef },
+      });
+      if (count === 0) return null;
+      if (SYNC_ROLE === 'branch') {
+        const by = await tx.user.findUnique({ where: { id: req.user.id }, select: { uuid: true } });
+        await enqueueOutbox(tx, 'salePayment', randomUUID(), {
+          saleUuid: sale.uuid,
+          paymentMethod: body.paymentMethod,
+          mpesaRef,
+          reason: body.reason,
+          byUuid: by?.uuid ?? null,
+        });
+      }
+      await writeAudit(tx, {
+        ...actor(req),
+        branchId: sale.branchId,
+        entity: 'sale',
+        entityId: id,
+        action: 'PAYMENT_CORRECTED',
+        details: {
+          reason: body.reason,
+          total: Number(sale.total),
+          paymentMethod: { from: sale.paymentMethod, to: body.paymentMethod },
+          mpesaRef: { from: sale.mpesaRef, to: mpesaRef },
+        },
+      });
+      return tx.sale.findUniqueOrThrow({
+        where: { id },
+        include: { items: { include: { book: true } }, branch: true, user: SALE_USER, voidedBy: { select: { id: true, name: true } } },
+      });
+    });
+    if (!updated) return reply.code(409).send({ error: 'This sale was voided; its payment cannot be changed.' });
+    return updated;
+  });
+
+  // Reopen a sale in the till to correct it (items missed, wrong quantity): the sale is
+  // voided — stock back, out of revenue — and its basket is returned so the till can load
+  // it, ready for the cashier to fix and record again as a new sale. Managers and admins
+  // may reopen any sale in their reach; a cashier granted `sale.reopen`, only their own
+  // sale from the last few minutes.
+  app.post('/:id/reopen', async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    if (!Number.isInteger(id)) return reply.code(400).send({ error: 'Invalid sale id' });
+    const parsed = voidSchema.safeParse(req.body ?? {});
+    if (!parsed.success) return reply.code(400).send({ error: 'Give a reason of at least 3 characters.' });
+    const { reason } = parsed.data;
+
+    const sale = await app.prisma.sale.findUnique({ where: { id }, include: { items: { include: { book: { select: { title: true, sku: true } } } } } });
+    if (!sale) return reply.code(404).send({ error: 'Sale not found' });
+    branchScope(req, reply, sale.branchId);
+    if (sale.voidedAt) return reply.code(409).send({ error: 'This sale has already been voided.' });
+    const manager = req.user.role === 'ADMIN' || req.user.role === 'MANAGER';
+    if (!manager) {
+      if (!(await can(app.prisma, req.user, 'sale.reopen'))) {
+        return reply.code(403).send({ error: 'Reopening a sale needs permission. Ask a manager.' });
+      }
+      const ageMin = (Date.now() - sale.createdAt.getTime()) / 60_000;
+      if (sale.userId !== req.user.id || ageMin > REOPEN_WINDOW_MIN) {
+        return reply.code(403).send({ error: `You can reopen only your own sales, within ${REOPEN_WINDOW_MIN} minutes. Ask a manager.` });
+      }
+    }
+
+    const ok = await app.prisma.$transaction((tx) => voidSaleTx(tx, sale, req.user.id, `Reopened in the till: ${reason}`.slice(0, 200), 'REOPEN'));
+    if (!ok) return reply.code(409).send({ error: 'This sale has already been voided.' });
+
+    return {
+      saleId: sale.id,
+      branchId: sale.branchId,
+      paymentMethod: sale.paymentMethod,
+      priceTier: sale.priceTier,
+      mpesaRef: sale.mpesaRef,
+      discount: Number(sale.discount),
+      discountReason: sale.discountReason,
+      items: sale.items.map((i) => ({ bookId: i.bookId, title: i.book?.title ?? `#${i.bookId}`, sku: i.book?.sku ?? '', quantity: i.quantity, unitPrice: Number(i.unitPrice) })),
+    };
   });
 
   // Today's sales by branch (admin = all, others = own). Voided sales are excluded.

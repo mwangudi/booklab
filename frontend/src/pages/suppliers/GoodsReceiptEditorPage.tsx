@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, Plus, Save, Trash2 } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Plus, Save, Search, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
 import { useApi } from '../../lib/useApi';
 import { money, num, today } from '../../lib/format';
 import { PRODUCT_UNITS } from '../../lib/categories';
 import type { Book, GoodsReceipt, Supplier } from '../../types';
-import { BranchSelect } from '../../components/BranchSelect';
+import { BranchSelect, useBranches } from '../../components/BranchSelect';
 import { Alert, Button, Card, FormField, Input, Loading, Modal, PageHeader, Pill, SectionTitle, Textarea } from '../../components/ui';
 import { Select2 } from '../../components/Select2';
 import { recordKey, useCanonicalAddress } from '../../lib/recordLink';
+import { useAuth } from '../../lib/auth';
+import { makeMatcher } from '../../lib/search';
 
 interface Line {
   bookId: string;
@@ -30,9 +32,14 @@ export default function GoodsReceiptEditorPage() {
   useCanonicalAddress(isEdit ? id : undefined, grn);
   const { data: suppliers } = useApi<Supplier[]>('/api/goods-receipts/suppliers');
   const { data: books } = useApi<Book[]>('/api/books');
+  const { data: branches } = useBranches();
 
+  const { branchId: myBranch } = useAuth();
   const [supplierId, setSupplierId] = useState<number | null>(null);
-  const [branchId, setBranchId] = useState<number | null>(null);
+  // A new delivery is received at the person's own branch unless they pick another.
+  const [branchId, setBranchId] = useState<number | null>(isEdit ? null : myBranch);
+  const [find, setFind] = useState('');
+  const [findActive, setFindActive] = useState(0);
   const [deliveryNoteNo, setDeliveryNoteNo] = useState('');
   const [invoiceNo, setInvoiceNo] = useState('');
   const [receivedAt, setReceivedAt] = useState(today());
@@ -72,12 +79,36 @@ export default function GoodsReceiptEditorPage() {
     setLine(i, { bookId: v, description: b.title, unit: b.unit || 'Piece', unitCost: String(num(b.costPrice)) });
   };
 
+  /** The top matches for the quick-add box, exact text first. */
+  const matches = useMemo(() => {
+    const m = makeMatcher(find);
+    if (m.empty || !books) return [];
+    const hits = books.filter((b) => m.test(`${b.title} ${b.sku} ${b.isbn ?? ''} ${b.author ?? ''}`));
+    hits.sort((a, b) => Number(m.exact(b.title) || m.exact(b.sku)) - Number(m.exact(a.title) || m.exact(a.sku)));
+    return hits.slice(0, 8);
+  }, [find, books]);
+
+  /** Add a product from the quick-add box: a product already on the note gets one more. */
+  const quickAdd = (b: Book) => {
+    setLines((prev) => {
+      const at = prev.findIndex((l) => l.bookId === String(b.id));
+      if (at >= 0) return prev.map((l, i) => (i === at ? { ...l, quantity: String(Math.round(num(l.quantity)) + 1) } : l));
+      const line = { bookId: String(b.id), description: b.title, unit: b.unit || 'Piece', quantity: '1', unitCost: String(num(b.costPrice)) };
+      // Fill an untouched blank first line rather than leave it behind.
+      const blank = prev.length === 1 && !prev[0].bookId;
+      return blank ? [line] : [...prev, line];
+    });
+    setFind('');
+    setFindActive(0);
+  };
+
   const total = useMemo(() => lines.reduce((s, l) => s + num(l.quantity) * num(l.unitCost), 0), [lines]);
 
-  const save = async () => {
+  /** The receipt as the server wants it, or null (with the reason shown) if it is not ready. */
+  const buildBody = () => {
     setError(null);
-    if (!supplierId) return setError('Choose the supplier.');
-    if (!branchId) return setError('Choose the branch receiving the goods.');
+    if (!supplierId) return void setError('Choose the supplier.');
+    if (!branchId) return void setError('Choose the branch receiving the goods.');
     const items = lines
       .filter((l) => l.bookId && num(l.quantity) > 0)
       .map((l) => ({
@@ -87,9 +118,13 @@ export default function GoodsReceiptEditorPage() {
         quantity: Math.round(num(l.quantity)),
         unitCost: num(l.unitCost),
       }));
-    if (items.length === 0) return setError('Add at least one product with a quantity.');
+    if (items.length === 0) return void setError('Add at least one product with a quantity.');
+    return { supplierId, branchId, deliveryNoteNo: deliveryNoteNo.trim() || null, invoiceNo: invoiceNo.trim() || null, receivedAt, notes: notes.trim() || null, items };
+  };
 
-    const body = { supplierId, branchId, deliveryNoteNo: deliveryNoteNo.trim() || null, invoiceNo: invoiceNo.trim() || null, receivedAt, notes: notes.trim() || null, items };
+  const save = async () => {
+    const body = buildBody();
+    if (!body) return;
     setSaving(true);
     try {
       if (isEdit) {
@@ -106,15 +141,34 @@ export default function GoodsReceiptEditorPage() {
     }
   };
 
+  /** Post to stock. A delivery keyed in fresh is saved first, so it takes one step, not three. */
   const post = async () => {
     setSaving(true);
     setError(null);
+    let savedKey: string | null = null;
     try {
-      await api.post(`/api/goods-receipts/${id}/post`);
-      setPostOpen(false);
-      refresh();
+      if (isEdit) {
+        // Post what is on screen, not the last saved draft.
+        const body = buildBody();
+        if (!body) return setPostOpen(false);
+        await api.patch(`/api/goods-receipts/${id}`, body);
+        await api.post(`/api/goods-receipts/${id}/post`);
+        setPostOpen(false);
+        refresh();
+      } else {
+        const body = buildBody();
+        if (!body) return setPostOpen(false);
+        const created = await api.post<GoodsReceipt>('/api/goods-receipts', body);
+        savedKey = recordKey(created);
+        await api.post(`/api/goods-receipts/${created.id}/post`);
+        setPostOpen(false);
+        navigate(`/goods-receipts/${savedKey}`, { replace: true });
+      }
     } catch (err) {
+      setPostOpen(false);
       setError(err instanceof ApiError ? err.message : 'Could not post the goods receipt.');
+      // Saved but not posted: open the draft so nothing typed is lost.
+      if (savedKey) navigate(`/goods-receipts/${savedKey}`, { replace: true });
     } finally {
       setSaving(false);
     }
@@ -142,9 +196,9 @@ export default function GoodsReceiptEditorPage() {
                 <Save className="h-4 w-4" /> {isEdit ? 'Save draft' : 'Create draft'}
               </Button>
             )}
-            {isEdit && !readOnly && (
-              <Button onClick={() => setPostOpen(true)}>
-                <CheckCircle2 className="h-4 w-4" /> Post to stock
+            {!readOnly && (
+              <Button onClick={() => buildBody() && setPostOpen(true)}>
+                <CheckCircle2 className="h-4 w-4" /> {isEdit ? 'Post to stock' : 'Receive into stock'}
               </Button>
             )}
           </>
@@ -201,6 +255,56 @@ export default function GoodsReceiptEditorPage() {
         >
           Items received
         </SectionTitle>
+
+        {!readOnly && (
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            <Input
+              value={find}
+              onChange={(e) => {
+                setFind(e.target.value);
+                setFindActive(0);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setFindActive((a) => Math.min(a + 1, matches.length - 1));
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setFindActive((a) => Math.max(a - 1, 0));
+                } else if (e.key === 'Enter' && matches[findActive]) {
+                  e.preventDefault();
+                  quickAdd(matches[findActive]);
+                } else if (e.key === 'Escape') {
+                  setFind('');
+                }
+              }}
+              placeholder="Type a product name, code or ISBN, then Enter to add it (again adds one more)"
+              className="pl-9"
+              aria-label="Add a product to this delivery"
+            />
+            {matches.length > 0 && (
+              <ul className="absolute z-20 mt-1 w-full rounded-lg border border-border bg-background shadow-lg max-h-72 overflow-auto" role="listbox">
+                {matches.map((b, i) => (
+                  <li key={b.id} role="option" aria-selected={i === findActive}>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => quickAdd(b)}
+                      onMouseEnter={() => setFindActive(i)}
+                      className={`w-full text-left px-3 py-2 text-sm flex justify-between gap-3 ${i === findActive ? 'bg-muted' : ''}`}
+                    >
+                      <span className="text-foreground">{b.title}</span>
+                      <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                        {b.sku} · cost {money(num(b.costPrice))}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         <div className="space-y-2">
           {lines.map((l, i) => (
@@ -289,8 +393,9 @@ export default function GoodsReceiptEditorPage() {
       >
         <div className="space-y-4">
           <Alert tone="amber">
-            This adds every line to <b>{grn?.branch?.name}</b> stock as an attributable intake movement and books{' '}
-            <b>{money(total)}</b> as owed to {grn?.supplier?.name}. It cannot be edited afterwards.
+            This adds every line ({lines.filter((l) => l.bookId && num(l.quantity) > 0).reduce((s, l) => s + Math.round(num(l.quantity)), 0)} units) to{' '}
+            <b>{grn?.branch?.name ?? branches?.find((b) => b.id === branchId)?.name ?? 'the branch'}</b> stock as an attributable intake movement and books{' '}
+            <b>{money(total)}</b> as owed to {grn?.supplier?.name ?? suppliers?.find((x) => x.id === supplierId)?.name ?? 'the supplier'}. It cannot be edited afterwards.
           </Alert>
           <p className="text-xs text-muted-foreground">
             Product cost prices are updated to the costs on this delivery, so margins stay accurate.

@@ -3,11 +3,87 @@ import { Boxes, PackagePlus, Plus, ReceiptText, ShoppingCart, TrendingUp, Wallet
 import { useApi } from '../lib/useApi';
 import { useAuth } from '../lib/auth';
 import { useCan } from '../lib/permissions';
-import { fmt, money, startOfMonth, today } from '../lib/format';
+import { dateShort, fmt, money, startOfMonth, today } from '../lib/format';
 import type { PnlReport, StockValuation, TodayByBranch } from '../types';
 import { Button, Card, KpiCard, Loading, PageHeader, Pill, SectionTitle, Table, Td, Th } from '../components/ui';
 import { DueStockTakes } from '../components/StockTakeSchedule';
-import { Inbox } from 'lucide-react';
+import { invoicePath } from '../lib/invoiceLink';
+import { FileClock, Inbox } from 'lucide-react';
+
+interface FollowUp {
+  owed: number;
+  owingCount: number;
+  overdueTotal: number;
+  overdueCount: number;
+  overdue: Array<{ id: number; ref: string | null; number: string; customer: string; dueDate: string; balance: number }>;
+  draftDays: number;
+  oldDraftCount: number;
+  oldDraftTotal: number;
+  oldDrafts: Array<{ id: number; ref: string | null; number: string; customer: string; total: number; updatedAt: string }>;
+}
+
+/** Invoices that need chasing: money owed, past due, and drafts never issued. */
+function InvoiceFollowUp() {
+  const { data } = useApi<FollowUp>('/api/invoices/follow-up');
+  if (!data || (data.owingCount === 0 && data.oldDraftCount === 0)) return null;
+  return (
+    <Card className="p-5">
+      <SectionTitle right={<Link to="/invoices" className="text-xs text-primary hover:underline">Invoices</Link>}>
+        <span className="flex items-center gap-2">
+          <FileClock className="h-4 w-4" /> Invoices to follow up
+        </span>
+      </SectionTitle>
+      <div className="grid sm:grid-cols-3 gap-4 mt-3">
+        <KpiCard label="Customers owe" value={money(data.owed)} sub={`${data.owingCount} invoice${data.owingCount === 1 ? '' : 's'}`} tone={data.owed > 0 ? 'amber' : 'green'} />
+        <KpiCard label="Overdue" value={money(data.overdueTotal)} sub={`${data.overdueCount} past the due date`} tone={data.overdueCount > 0 ? 'red' : 'green'} />
+        <KpiCard
+          label={`Drafts waiting ${data.draftDays}+ days`}
+          value={fmt(data.oldDraftCount)}
+          sub={data.oldDraftCount > 0 ? `${money(data.oldDraftTotal)} not yet issued` : 'None'}
+          tone={data.oldDraftCount > 0 ? 'amber' : 'green'}
+        />
+      </div>
+      {(data.overdue.length > 0 || data.oldDrafts.length > 0) && (
+        <div className="grid lg:grid-cols-2 gap-4 mt-4 text-sm">
+          {data.overdue.length > 0 && (
+            <div>
+              <div className="text-[11px] uppercase text-muted-foreground mb-1">Overdue</div>
+              <ul className="space-y-1">
+                {data.overdue.map((i) => (
+                  <li key={i.id} className="flex justify-between gap-3">
+                    <Link to={invoicePath(i)} className="text-primary hover:underline truncate">
+                      {i.number} · {i.customer}
+                    </Link>
+                    <span className="shrink-0 text-muted-foreground">
+                      due {dateShort(i.dueDate)} · <span className="font-mono text-foreground">{money(i.balance)}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {data.oldDrafts.length > 0 && (
+            <div>
+              <div className="text-[11px] uppercase text-muted-foreground mb-1">Drafts not issued</div>
+              <ul className="space-y-1">
+                {data.oldDrafts.map((d) => (
+                  <li key={d.id} className="flex justify-between gap-3">
+                    <Link to={invoicePath(d)} className="text-primary hover:underline truncate">
+                      {d.number} · {d.customer}
+                    </Link>
+                    <span className="shrink-0 text-muted-foreground">
+                      last edited {dateShort(d.updatedAt)} · <span className="font-mono text-foreground">{money(d.total)}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
+  );
+}
 
 export default function DashboardPage() {
   const { user, canManage, isAdmin } = useAuth();
@@ -114,6 +190,8 @@ export default function DashboardPage() {
               />
             </div>
           )}
+
+          {can('customer.view', 'invoice.create') && <InvoiceFollowUp />}
 
           <div className="grid lg:grid-cols-2 gap-6">
             <Card className="p-5">

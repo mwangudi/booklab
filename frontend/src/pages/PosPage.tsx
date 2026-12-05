@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { CheckCircle2, LayoutGrid, List, Loader2, Minus, Plus, Printer, Search, ShoppingCart, Smartphone, Trash2, XCircle } from 'lucide-react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { CheckCircle2, History, LayoutGrid, List, Loader2, Minus, Plus, Printer, Search, ShoppingCart, Smartphone, Trash2, XCircle } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useApi } from '../lib/useApi';
 import { useAuth } from '../lib/auth';
@@ -30,6 +30,41 @@ interface CartLine {
   quantity: number;
   available: number;
 }
+
+/** A sale reopened from the Sales page to be corrected: its basket comes back into the till. */
+export interface ReopenedSale {
+  saleId: number;
+  branchId: number;
+  paymentMethod: PaymentMethod;
+  priceTier: PriceTier;
+  mpesaRef: string | null;
+  discount: number;
+  discountReason: string | null;
+  items: Array<{ bookId: number; title: string; sku: string; quantity: number; unitPrice: number }>;
+}
+
+/**
+ * A reopened sale is already voided, so its basket is kept on this device until it is
+ * recorded again or deliberately discarded: a refresh, a closed tab or a lost connection
+ * must not lose the sale.
+ */
+const REOPEN_KEY = 'pos.reopen';
+const storeReopen = (userId: number | undefined, r: ReopenedSale | null) => {
+  try {
+    if (r) localStorage.setItem(REOPEN_KEY, JSON.stringify({ userId, reopen: r }));
+    else localStorage.removeItem(REOPEN_KEY);
+  } catch {
+    /* storage unavailable: the basket still loads this once */
+  }
+};
+const storedReopen = (userId: number | undefined): ReopenedSale | null => {
+  try {
+    const v = JSON.parse(localStorage.getItem(REOPEN_KEY) ?? 'null');
+    return v && v.userId === userId ? (v.reopen as ReopenedSale) : null;
+  } catch {
+    return null;
+  }
+};
 
 type MpesaStage = 'idle' | 'pushing' | 'waiting' | 'success' | 'failed';
 interface MpesaState {
@@ -62,7 +97,18 @@ export default function PosPage() {
   const canUseTiers = can('sale.tierPrice');
   const maxDiscountPct = can('sale.discount') ? null : (user?.maxDiscountPct ?? 10);
   const { data: branches } = useBranches();
-  const [branchId, setBranchId] = useState<number | null>(isAdmin ? null : myBranch);
+  const location = useLocation();
+  const navigate = useNavigate();
+  // Read once: a reopened sale arrives in the page's navigation state, or is still waiting
+  // on this device from before a refresh.
+  const [initialReopen] = useState<ReopenedSale | null>(() => {
+    const fromNav = (location.state as { reopen?: ReopenedSale } | null)?.reopen ?? null;
+    if (fromNav) storeReopen(user?.id, fromNav);
+    return fromNav ?? storedReopen(user?.id);
+  });
+  const pendingReopen = useRef<ReopenedSale | null>(initialReopen);
+  const [correcting, setCorrecting] = useState<number | null>(null);
+  const [branchId, setBranchId] = useState<number | null>(isAdmin ? (pendingReopen.current?.branchId ?? null) : myBranch);
   const [search, setSearch] = useState('');
   // Products as a list (full names, one per row) or as cards. The till remembers the choice.
   const [view, setView] = useState<'list' | 'grid'>(() => {
@@ -143,12 +189,44 @@ export default function PosPage() {
   // Reset when the branch changes; clean up any in-flight M-Pesa poll on unmount.
   useEffect(() => {
     setCart([]);
+    setCorrecting(null);
     setConfirming(false);
     setDone(null);
     stopPolling();
     setMpesa({ stage: 'idle' });
   }, [branchId]);
   useEffect(() => () => stopPolling(), []);
+
+  // Load a reopened sale's basket once this branch's shelf is known, so each line gets
+  // today's floor price and what is on hand (its own units are back after the void).
+  useEffect(() => {
+    const r = pendingReopen.current;
+    if (!r || !stock || branchId !== r.branchId) return;
+    pendingReopen.current = null;
+    // Drop the state so a page refresh does not load the basket a second time.
+    navigate(location.pathname, { replace: true, state: null });
+    const lines: CartLine[] = r.items.map((it) => {
+      const row = stock.find((s) => s.bookId === it.bookId);
+      const floor = row ? tierPrice(row, r.priceTier) : it.unitPrice;
+      return {
+        bookId: it.bookId,
+        title: row?.book.title ?? it.title,
+        sku: row?.book.sku ?? it.sku,
+        unitPrice: Math.max(it.unitPrice, floor),
+        minPrice: floor,
+        quantity: it.quantity,
+        available: Math.max(row?.quantity ?? 0, it.quantity),
+      };
+    });
+    setCart(lines);
+    setTier(r.priceTier);
+    setMethod(r.paymentMethod);
+    setMpesaCode(r.paymentMethod === 'MPESA' ? (r.mpesaRef ?? '') : '');
+    setDiscount(r.discount > 0 ? String(r.discount) : '');
+    setDiscountReason(r.discountReason ?? '');
+    setDone(null);
+    setCorrecting(r.saleId);
+  }, [stock, branchId, navigate, location.pathname]);
 
   const filtered = useMemo(() => {
     const rows = stock ?? [];
@@ -249,6 +327,7 @@ export default function PosPage() {
       discountReason: discountAmount > 0 ? discountReason.trim() || undefined : undefined,
       mpesaRef: method === 'MPESA' ? mpesaRef ?? undefined : undefined,
       items: cart.map((l) => ({ bookId: l.bookId, quantity: l.quantity, unitPrice: l.unitPrice })),
+      correctionOf: correcting ?? undefined,
     };
 
     const finish = (receiptNo: string | number, saleTotal: number) => {
@@ -276,6 +355,8 @@ export default function PosPage() {
       setCashGiven('');
       setDiscount('');
       setDiscountReason('');
+      setCorrecting(null);
+      storeReopen(user?.id, null);
     };
 
     // No connection: keep the sale on the device and send it on reconnect. The
@@ -422,6 +503,32 @@ export default function PosPage() {
           )}
         </div>
       </div>
+
+      {correcting != null && (
+        <Alert tone="amber">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <span className="flex items-start gap-2">
+              <History className="h-4 w-4 mt-0.5 shrink-0" />
+              <span>
+                <b>Correcting sale #{correcting}.</b> It has been voided and its items are back in the basket. Add what was missed or fix the
+                quantities and payment, then record the sale.
+              </span>
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                if (!window.confirm(`Sale #${correcting} stays voided and these items are not sold. Discard the correction?`)) return;
+                clearCart();
+                setCorrecting(null);
+                storeReopen(user?.id, null);
+              }}
+            >
+              Discard
+            </Button>
+          </div>
+        </Alert>
+      )}
 
       {isAdmin && !branchId ? (
         <Card className="p-10">

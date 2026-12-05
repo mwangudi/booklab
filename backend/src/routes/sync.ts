@@ -53,7 +53,7 @@ function tokenBranchId(req: FastifyRequest): number | null {
   return c.type === 'branch-sync' ? c.branchId : null;
 }
 
-const EVENT_ENTITIES = ['sale', 'saleVoid', 'stockMovement', 'expense', 'invoice', 'quotation', 'goodsReceipt', 'customerPayment', 'supplierPayment', 'auditLog'] as const;
+const EVENT_ENTITIES = ['sale', 'saleVoid', 'salePayment', 'stockMovement', 'expense', 'invoice', 'quotation', 'goodsReceipt', 'customerPayment', 'supplierPayment', 'auditLog'] as const;
 const pushSchema = z.object({
   events: z
     .array(z.object({ entity: z.enum(EVENT_ENTITIES), uuid: z.string().min(1), op: z.enum(['upsert', 'delete']).default('upsert'), data: z.record(z.any()) }))
@@ -268,6 +268,7 @@ function assertBranch(allowed: number | null, branchId: number) {
 async function ingestEvent(tx: Tx, entity: (typeof EVENT_ENTITIES)[number], uuid: string, data: Record<string, any>, allowed: number | null): Promise<IngestResult> {
   if (entity === 'sale') return ingestSale(tx, uuid, data, allowed);
   if (entity === 'saleVoid') return ingestSaleVoid(tx, data, allowed);
+  if (entity === 'salePayment') return ingestSalePayment(tx, data, allowed);
   if (entity === 'stockMovement') return ingestMovement(tx, uuid, data, allowed);
   if (entity === 'invoice') return ingestInvoice(tx, uuid, data, allowed);
   if (entity === 'quotation') return ingestQuotation(tx, uuid, data, allowed);
@@ -358,6 +359,35 @@ async function ingestSaleVoid(tx: Tx, data: Record<string, any>, allowed: number
     });
   }
   return 'applied';
+}
+
+/** A sale's payment method corrected on a branch laptop (cash ↔ M-Pesa). Setting the same values again is harmless. */
+async function ingestSalePayment(tx: Tx, data: Record<string, any>, allowed: number | null): Promise<IngestResult> {
+  const sale = await tx.sale.findUnique({ where: { uuid: String(data.saleUuid ?? '') }, select: { id: true, branchId: true, paymentMethod: true, mpesaRef: true, voidedAt: true, total: true } });
+  // The sale's own event is queued first; until it lands, fail so the runner retries.
+  if (!sale) throw new Error('Unknown saleUuid');
+  assertBranch(allowed, sale.branchId);
+  const method = ['CASH', 'MPESA', 'CARD'].includes(data.paymentMethod) ? (data.paymentMethod as 'CASH' | 'MPESA' | 'CARD') : null;
+  if (!method) throw new Error('Invalid paymentMethod');
+  const mpesaRef = method === 'MPESA' && typeof data.mpesaRef === 'string' ? data.mpesaRef.replace(/\s+/g, '').toUpperCase() || null : null;
+  if (sale.voidedAt || (sale.paymentMethod === method && (sale.mpesaRef ?? null) === mpesaRef)) return 'duplicate';
+  await tx.sale.update({ where: { id: sale.id }, data: { paymentMethod: method, mpesaRef } });
+  const userId = await idByUuid(tx, 'user', data.byUuid);
+  await writeAudit(tx, {
+    userId, branchId: sale.branchId, entity: 'sale', entityId: sale.id, action: 'PAYMENT_CORRECTED',
+    details: {
+      reason: String(data.reason ?? '').slice(0, 150), total: Number(sale.total), fromLaptop: true,
+      paymentMethod: { from: sale.paymentMethod, to: method }, mpesaRef: { from: sale.mpesaRef, to: mpesaRef },
+    },
+  });
+  // A code already paying for another sale is kept as sent and flagged, like a laptop sale.
+  if (mpesaRef) {
+    const other = await tx.sale.findFirst({ where: { mpesaRef, voidedAt: null, id: { not: sale.id } }, select: { id: true } });
+    if (other) {
+      await writeAudit(tx, { userId, branchId: sale.branchId, entity: 'sale', entityId: sale.id, action: 'MPESA_REF_FLAGGED', details: { mpesaRef, problem: 'duplicate', otherSaleId: other.id, fromLaptop: true } });
+    }
+  }
+  return 'updated';
 }
 
 async function ingestMovement(tx: Tx, uuid: string, data: Record<string, any>, allowed: number | null): Promise<IngestResult> {
