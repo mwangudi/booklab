@@ -310,6 +310,8 @@ export default function PosPage() {
   // Over 100% is a typing slip: nothing is applied and the sale waits until it is corrected.
   const discountInvalid = discountPctTyped > 100;
   const discountPct = discountInvalid ? 0 : Math.min(discountPctTyped, maxDiscountPct ?? 100);
+  // More than half off is allowed but unusual: flagged in the cart and again before recording.
+  const discountLarge = discountPct > 50;
   const discountAmount = Math.min(Math.round(subtotal * discountPct) / 100, subtotal);
   const discountCapped = maxDiscountPct != null && discountPctTyped > maxDiscountPct;
   const pctLabel = (v: number) => v.toLocaleString('en-KE', { maximumFractionDigits: 2 });
@@ -831,6 +833,11 @@ export default function PosPage() {
                 ) : discountAmount > 0 ? (
                   <p className="text-xs text-muted-foreground text-right">{pctLabel(discountPct)}% of {money(subtotal)} = {money(discountAmount)}</p>
                 ) : null}
+                {discountLarge && (
+                  <p role="alert" className="text-xs font-medium text-[#8a5a00] bg-[#fdf3e0] border border-[#e8c98a] rounded-md px-2 py-1.5">
+                    That is more than half off ({pctLabel(discountPct)}%). Check the discount before completing the sale.
+                  </p>
+                )}
                 {discountAmount > 0 && (
                   <Input
                     placeholder="Reason for the discount"
@@ -907,6 +914,9 @@ export default function PosPage() {
                 {pctLabel(discountPct)}% · −{money(discountAmount)}
               </span>
             </div>
+          )}
+          {discountLarge && (
+            <Alert tone="amber">This sale has a discount of more than 50%. Make sure that is intended.</Alert>
           )}
           <div className="flex justify-between">
             <span className="text-muted-foreground">Items</span>
