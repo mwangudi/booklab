@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { authGuard, requireRole, isAdmin } from '../middleware/authGuard.js';
 import { requireCapability } from '../middleware/permissions.js';
 import { auditRequest, diff } from '../lib/audit.js';
-import { skuSeries } from '../lib/skuSeries.js';
+import { skuSeries, format as formatSku } from '../lib/skuSeries.js';
 import { SYNC_ROLE } from '../lib/outbox.js';
 
 const bookSchema = z.object({
@@ -299,6 +299,30 @@ export async function bookRoutes(app: FastifyInstance) {
     let updated = 0;
     const errors: { row: number; error: string }[] = [];
 
+    // A new product with no SKU takes the next free code in the series its category already
+    // uses (textbooks: BS-…), as the new-product form suggests; a category not seen yet takes
+    // the largest series. Codes handed out in this import are remembered so none repeats.
+    const catalogue = await app.prisma.book.findMany({ select: { sku: true, category: true, deletedAt: true } });
+    const series = skuSeries(catalogue);
+    const taken = new Set(catalogue.map((b) => b.sku.trim().toUpperCase()));
+    const lastUsed = new Map<string, number>();
+    const assigned: string[] = [];
+    const nextSku = (category: string | null): string | null => {
+      const wanted = (category ?? '').toLowerCase();
+      const forCategory = (s: (typeof series)[number]) => s.categories.find((c) => c.category.toLowerCase() === wanted)?.count ?? 0;
+      const pick = wanted ? [...series].sort((a, b) => forCategory(b) - forCategory(a))[0] : undefined;
+      const s = pick && forCategory(pick) > 0 ? pick : series[0];
+      if (!s) return null;
+      const key = s.prefix + s.separator;
+      let n = lastUsed.get(key) ?? s.last;
+      let code: string;
+      do code = formatSku(s.prefix, s.separator, ++n, s.digits);
+      while (taken.has(code.toUpperCase()));
+      lastUsed.set(key, n);
+      taken.add(code.toUpperCase());
+      return code;
+    };
+
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       try {
@@ -348,8 +372,9 @@ export async function bookRoutes(app: FastifyInstance) {
             await app.prisma.book.update({ where: { id: existing.id }, data: patch });
             updated += 1;
           } else {
-            const gen = `IMP-${Date.now().toString(36)}-${i}`.toUpperCase();
+            const gen = nextSku(createData.category) ?? `IMP-${Date.now().toString(36)}-${i}`.toUpperCase();
             await app.prisma.book.create({ data: { ...createData, sku: gen } });
+            assigned.push(gen);
             created += 1;
           }
         }
@@ -362,8 +387,8 @@ export async function bookRoutes(app: FastifyInstance) {
     await auditRequest(app.prisma, req, {
       entity: 'book',
       action: 'IMPORT',
-      details: { total: items.length, created, updated, errors: errors.length },
+      details: { total: items.length, created, updated, errors: errors.length, skusAssigned: assigned.length },
     });
-    return { total: items.length, created, updated, errors };
+    return { total: items.length, created, updated, errors, assigned };
   });
 }

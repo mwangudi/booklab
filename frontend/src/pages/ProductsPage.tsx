@@ -52,7 +52,7 @@ export default function ProductsPage() {
   const [fileName, setFileName] = useState('');
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
-  const [result, setResult] = useState<{ created: number; updated: number; errors: { row: number; error: string }[]; total: number } | null>(null);
+  const [result, setResult] = useState<{ created: number; updated: number; errors: { row: number; error: string }[]; total: number; assigned?: string[] } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const openImport = () => {    setParsed(null);
@@ -80,7 +80,7 @@ export default function ProductsPage() {
     setImporting(true);
     setImportError(null);
     try {
-      const res = await api.post<{ created: number; updated: number; errors: { row: number; error: string }[]; total: number }>('/api/books/import', {
+      const res = await api.post<{ created: number; updated: number; errors: { row: number; error: string }[]; total: number; assigned?: string[] }>('/api/books/import', {
         items: parsed.items,
       });
       setResult(res);
@@ -425,6 +425,8 @@ export default function ProductsPage() {
           <p className="text-sm text-muted-foreground">
             Upload a CSV with a header row. Recognised columns: <b>Item name</b>, Category, Cost, Retail, Wholesale, School, SKU,
             Author, ISBN. Existing products are matched by SKU (or name) and updated; new ones are added. Missing prices default to 0.
+            Leave SKU blank and each new product gets the next free code in its category’s series (textbooks: BS-…). An Excel
+            sheet must first be saved as CSV (File → Save As → CSV).
           </p>
 
           <div className="flex flex-wrap gap-2">
@@ -493,6 +495,12 @@ export default function ProductsPage() {
               <div className="mt-1">
                 {result.created} added · {result.updated} updated{result.errors.length ? ` · ${result.errors.length} skipped` : ''} (of {result.total}).
               </div>
+              {result.assigned && result.assigned.length > 0 && (
+                <div className="mt-1 text-xs">
+                  New SKUs given: {result.assigned.length === 1 ? result.assigned[0] : `${result.assigned[0]} to ${result.assigned[result.assigned.length - 1]}`}
+                  {result.assigned.length > 1 && ` (${result.assigned.length} codes)`}.
+                </div>
+              )}
               {result.errors.length > 0 && (
                 <ul className="mt-1 text-xs text-[#8a5a00] list-disc pl-5">
                   {result.errors.slice(0, 5).map((e, i) => (

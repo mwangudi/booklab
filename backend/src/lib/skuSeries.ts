@@ -61,6 +61,7 @@ export function skuSeries(rows: Array<{ sku: string; category: string | null; de
     .sort((a, b) => b.count - a.count);
 }
 
-function format(prefix: string, separator: string, n: number, digits: number): string {
+/** A code in a series: prefix, separator and the number padded to the series' width. */
+export function format(prefix: string, separator: string, n: number, digits: number): string {
   return `${prefix}${separator}${String(n).padStart(digits, '0')}`;
 }
