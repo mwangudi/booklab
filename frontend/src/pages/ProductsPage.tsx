@@ -425,7 +425,8 @@ export default function ProductsPage() {
           <p className="text-sm text-muted-foreground">
             Upload a CSV with a header row. Recognised columns: <b>Item name</b>, Category, Cost, Retail, Wholesale, School, SKU,
             Author, ISBN. Existing products are matched by SKU (or name) and updated; new ones are added. Missing prices default to 0.
-            Leave SKU blank and each new product gets the next free code in its category’s series (textbooks: BS-…). An Excel
+            Leave SKU blank and each new product gets the next free code in the series its category already uses (textbooks:
+            BS-…); a new category, or a row with none, gets the next code in the main series. An Excel
             sheet must first be saved as CSV (File → Save As → CSV).
           </p>
 
@@ -497,8 +498,7 @@ export default function ProductsPage() {
               </div>
               {result.assigned && result.assigned.length > 0 && (
                 <div className="mt-1 text-xs">
-                  New SKUs given: {result.assigned.length === 1 ? result.assigned[0] : `${result.assigned[0]} to ${result.assigned[result.assigned.length - 1]}`}
-                  {result.assigned.length > 1 && ` (${result.assigned.length} codes)`}.
+                  New SKUs given: {result.assigned.length === 1 ? result.assigned[0] : `${result.assigned.length} codes, first ${result.assigned[0]}, last ${result.assigned[result.assigned.length - 1]}`}.
                 </div>
               )}
               {result.errors.length > 0 && (

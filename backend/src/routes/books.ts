@@ -305,11 +305,16 @@ export async function bookRoutes(app: FastifyInstance) {
     const catalogue = await app.prisma.book.findMany({ select: { sku: true, category: true, deletedAt: true } });
     const series = skuSeries(catalogue);
     const taken = new Set(catalogue.map((b) => b.sku.trim().toUpperCase()));
+    // Codes typed in the sheet are reserved too, whichever row they are on, so a blank row
+    // is never handed a code that a later row of the same file names.
+    for (const it of items) if (it.sku?.trim()) taken.add(it.sku.trim().toUpperCase());
     const lastUsed = new Map<string, number>();
     const assigned: string[] = [];
     const nextSku = (category: string | null): string | null => {
-      const wanted = (category ?? '').toLowerCase();
-      const forCategory = (s: (typeof series)[number]) => s.categories.find((c) => c.category.toLowerCase() === wanted)?.count ?? 0;
+      const wanted = (category ?? '').trim().toLowerCase();
+      // "Textbook", "textbook " and "TEXTBOOK" are one category here.
+      const forCategory = (s: (typeof series)[number]) =>
+        s.categories.filter((c) => c.category.trim().toLowerCase() === wanted).reduce((n, c) => n + c.count, 0);
       const pick = wanted ? [...series].sort((a, b) => forCategory(b) - forCategory(a))[0] : undefined;
       const s = pick && forCategory(pick) > 0 ? pick : series[0];
       if (!s) return null;
@@ -372,10 +377,19 @@ export async function bookRoutes(app: FastifyInstance) {
             await app.prisma.book.update({ where: { id: existing.id }, data: patch });
             updated += 1;
           } else {
-            const gen = nextSku(createData.category) ?? `IMP-${Date.now().toString(36)}-${i}`.toUpperCase();
-            await app.prisma.book.create({ data: { ...createData, sku: gen } });
-            assigned.push(gen);
-            created += 1;
+            // If the code was taken meanwhile (another import, a product added by hand), take the next.
+            for (let attempt = 1; ; attempt++) {
+              const gen = nextSku(createData.category) ?? `IMP-${Date.now().toString(36)}-${i}`.toUpperCase();
+              try {
+                await app.prisma.book.create({ data: { ...createData, sku: gen } });
+                assigned.push(gen);
+                created += 1;
+                break;
+              } catch (e) {
+                const target = String((e as { meta?: { target?: unknown } }).meta?.target ?? '');
+                if ((e as { code?: string }).code !== 'P2002' || !/sku/i.test(target) || attempt >= 5) throw e;
+              }
+            }
           }
         }
       } catch (e) {

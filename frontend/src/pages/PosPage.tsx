@@ -137,7 +137,8 @@ export default function PosPage() {
           title={`${label} view`}
           aria-label={`${label} view`}
           className={cn(
-            'p-1.5 rounded-md transition-colors',
+            // Big enough to tap on a touch till.
+            'h-9 w-9 inline-flex items-center justify-center rounded-md transition-colors',
             view === v ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground hover:bg-background',
           )}
         >
@@ -157,6 +158,8 @@ export default function PosPage() {
   const [confirming, setConfirming] = useState(false);
   /** The discount as typed, in percent of the basket. The sale itself records the shillings. */
   const [discount, setDiscount] = useState('');
+  /** A reopened sale's discount in exact shillings, used while the box and basket are as restored. */
+  const [restoredDiscount, setRestoredDiscount] = useState<{ pct: string; amount: number; subtotal: number } | null>(null);
   const [discountReason, setDiscountReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -225,7 +228,11 @@ export default function PosPage() {
     setMpesaCode(r.paymentMethod === 'MPESA' ? (r.mpesaRef ?? '') : '');
     // The sale kept shillings; show them again as the percentage of this basket.
     const restoredSubtotal = lines.reduce((sum, l) => sum + l.quantity * l.unitPrice, 0);
-    setDiscount(r.discount > 0 && restoredSubtotal > 0 ? String(Math.round((r.discount / restoredSubtotal) * 10000) / 100) : '');
+    const restoredPct = r.discount > 0 && restoredSubtotal > 0 ? String(Math.round((r.discount / restoredSubtotal) * 10000) / 100) : '';
+    setDiscount(restoredPct);
+    // The rounded percentage can be a few cents off the original; keep the original shillings
+    // until the cashier changes the discount or the basket.
+    setRestoredDiscount(restoredPct ? { pct: restoredPct, amount: r.discount, subtotal: restoredSubtotal } : null);
     setDiscountReason(r.discountReason ?? '');
     setDone(null);
     setCorrecting(r.saleId);
@@ -240,6 +247,16 @@ export default function PosPage() {
     if (!q) return ranked;
     return ranked.filter((r) => matchesAny([r.book.title, r.book.sku, r.book.author, r.book.isbn, r.book.category], q));
   }, [stock, search]);
+
+  // A discount belongs to one basket: when the last line is removed it goes too, so a
+  // percentage typed for one customer never lands on the next one's basket.
+  useEffect(() => {
+    if (cart.length === 0) {
+      setDiscount('');
+      setDiscountReason('');
+      setRestoredDiscount(null);
+    }
+  }, [cart.length]);
 
   // A discount belongs to one basket, so it never carries over to the next customer.
   const clearCart = () => {
@@ -312,7 +329,11 @@ export default function PosPage() {
   const discountPct = discountInvalid ? 0 : Math.min(discountPctTyped, maxDiscountPct ?? 100);
   // More than half off is allowed but unusual: flagged in the cart and again before recording.
   const discountLarge = discountPct > 50;
-  const discountAmount = Math.min(Math.round(subtotal * discountPct) / 100, subtotal);
+  const keepRestored =
+    restoredDiscount != null && discount === restoredDiscount.pct && Math.abs(subtotal - restoredDiscount.subtotal) < 0.005;
+  const discountAmount = keepRestored
+    ? Math.min(restoredDiscount.amount, subtotal, maxDiscountPct == null ? subtotal : Math.round(subtotal * maxDiscountPct) / 100)
+    : Math.min(Math.round(subtotal * discountPct) / 100, subtotal);
   const discountCapped = maxDiscountPct != null && discountPctTyped > maxDiscountPct;
   const pctLabel = (v: number) => v.toLocaleString('en-KE', { maximumFractionDigits: 2 });
   const total = subtotal - discountAmount;
@@ -721,7 +742,7 @@ export default function PosPage() {
                         <div className="text-sm font-medium text-foreground truncate">{l.title}</div>
                         <div className="text-[11px] text-muted-foreground font-mono">{l.sku}</div>
                       </div>
-                      <button onClick={() => removeLine(l.bookId)} className="text-muted-foreground hover:text-[#9b2626]">
+                      <button onClick={() => removeLine(l.bookId)} aria-label="Remove line" title="Remove line" className="text-muted-foreground hover:text-[#9b2626]">
                         <Trash2 className="h-4 w-4" />
                       </button>
                     </div>
