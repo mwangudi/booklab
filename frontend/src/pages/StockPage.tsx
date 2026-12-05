@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ArrowLeftRight, Boxes, History, PackagePlus, SlidersHorizontal, Tag } from 'lucide-react';
+import { ArrowLeftRight, Boxes, Grid3x3, History, PackagePlus, SlidersHorizontal, Tag } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useApi } from '../lib/useApi';
 import { useAuth } from '../lib/auth';
+import { useCan } from '../lib/permissions';
+import { PRODUCT_CATEGORIES } from '../lib/categories';
 import { BranchSelect, useBranches } from '../components/BranchSelect';
 import { fmt, money, num } from '../lib/format';
 import type { Stock } from '../types';
 import { DataTable, type Column, type PresetFilter } from '../components/DataTable';
 import { Alert, Button, Card, FormField, Input, KpiCard, Loading, Modal, PageHeader, Pill, RowAction, RowActions } from '../components/ui';
 import { Select2 } from '../components/Select2';
+import { ProductGrid } from '../components/ProductGrid';
 
 const LOW = 5;
 /// Mirrors CASHIER_ADJUST_LIMIT on the server; shown so a cashier is not
@@ -77,6 +80,18 @@ export default function StockPage() {
   const [xferNote, setXferNote] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The same spreadsheet-style editor as Products → Edit in grid, for one branch at a time.
+  const canGridEdit = useCan()('product.gridEdit');
+  const [gridMode, setGridMode] = useState(false);
+  const [gridDirty, setGridDirty] = useState(0);
+  const [gridCategory, setGridCategory] = useState('');
+  const discardOk = () =>
+    gridDirty === 0 || window.confirm(`Discard ${gridDirty} unsaved change${gridDirty === 1 ? '' : 's'}?`);
+  const closeGrid = () => {
+    setGridMode(false);
+    setGridDirty(0);
+    setGridCategory('');
+  };
 
   // Default admins to the first branch, but only once — otherwise choosing
   // "All branches" (which is null) would immediately snap back to a branch.
@@ -120,6 +135,20 @@ export default function StockPage() {
   }, [showingAll, branches]);
 
   const rows = showingAll ? allRows ?? [] : stock ?? [];
+  // The grid edits one branch; "All branches" has nothing to edit, so it closes the grid.
+  const gridOn = gridMode && !showingAll && branchId != null;
+  // A link or Back to "All branches" also closes it (the grid unmounts without reporting).
+  useEffect(() => {
+    if (showingAll && gridMode) closeGrid();
+  }, [showingAll, gridMode]);
+  // Right after a branch switch the old branch's rows are still loaded; the grid waits for
+  // the new ones, so nothing typed is ever compared with (or saved over) another branch's stock.
+  const stockFresh = !!stock && (stock.length === 0 || stock[0].branchId === branchId);
+  const shelf = useMemo(() => new Map((stock ?? []).map((s) => [s.bookId, s])), [stock]);
+  const gridBooks = useMemo(
+    () => (stock ?? []).map((r) => r.book).filter((b) => !gridCategory || b.category === gridCategory),
+    [stock, gridCategory],
+  );
 
   const totals = useMemo(() => {
     let units = 0, retail = 0, cost = 0, low = 0, out = 0;
@@ -318,7 +347,24 @@ export default function StockPage() {
         right={
           <div className="flex items-center gap-2">
             {isAdmin && branches && branches.length > 0 && (
-              <BranchSelect value={branchId} onChange={setBranchId} includeAll allLabel="All branches" className="w-48" />
+              <BranchSelect
+                value={branchId}
+                onChange={(id) => {
+                  // The grid edits one branch at a time; switching would drop what is typed.
+                  if (gridOn && !discardOk()) return;
+                  if (id == null) closeGrid();
+                  else setGridDirty(0);
+                  setBranchId(id);
+                }}
+                includeAll
+                allLabel="All branches"
+                className="w-48"
+              />
+            )}
+            {canGridEdit && !showingAll && branchId != null && !gridOn && (
+              <Button variant="outline" onClick={() => setGridMode(true)}>
+                <Grid3x3 className="h-4 w-4" /> Edit in grid
+              </Button>
             )}
             {canManage && (
               <Link to="/stock/movements">
@@ -344,6 +390,39 @@ export default function StockPage() {
             Filters pop-up) on screen. */}
         {(!showingAll && loading && !stock) || (showingAll && allRows == null) || (isAdmin && linkedBranch === 'all' && !branches) ? (
           <Loading />
+        ) : gridOn && !stockFresh ? (
+          loading ? (
+            <Loading />
+          ) : (
+            <Alert tone="red">
+              Could not load this branch's stock.{' '}
+              <button type="button" className="underline font-medium" onClick={refresh}>
+                Try again
+              </button>
+            </Alert>
+          )
+        ) : gridOn ? (
+          <div className="space-y-3">
+            <Select2
+              className="sm:w-56"
+              value={gridCategory}
+              onChange={(v) => {
+                if (!discardOk()) return;
+                setGridCategory(v);
+              }}
+              options={[{ value: '', label: 'All categories' }, ...PRODUCT_CATEGORIES.map((c) => ({ value: c, label: c }))]}
+            />
+            <ProductGrid
+              books={gridBooks}
+              branchId={branchId}
+              branchName={branches?.find((b) => b.id === branchId)?.name ?? 'this branch'}
+              shelf={shelf}
+              onSaved={refresh}
+              onClose={closeGrid}
+              onDirty={setGridDirty}
+              resetKey={`${branchId}:${gridCategory}`}
+            />
+          </div>
         ) : (
           <DataTable
             data={rows}
