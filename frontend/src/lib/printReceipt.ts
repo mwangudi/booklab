@@ -74,10 +74,13 @@ function buildHtml(d: ReceiptData, logoSrc: string = PRINT_LOGO_BW_URL): string 
         `<div class="row"><span>Change</span><span>${money(d.change ?? 0)}</span></div>`
       : '';
 
+  // The till takes discounts as a percentage; the sale keeps shillings, so the percentage is worked back out.
+  const discountPctLabel = (discount: number, subtotal: number) =>
+    subtotal > 0 ? ` (${((discount / subtotal) * 100).toLocaleString('en-KE', { maximumFractionDigits: 2 })}%)` : '';
   const discountBlock =
     d.discount && d.discount > 0
       ? `<div class="row"><span>Subtotal</span><span>${money(d.subtotal ?? d.total + d.discount)}</span></div>` +
-        `<div class="row"><span>Discount</span><span>-${money(d.discount)}</span></div>`
+        `<div class="row"><span>Discount${discountPctLabel(d.discount, d.subtotal ?? d.total + d.discount)}</span><span>-${money(d.discount)}</span></div>`
       : '';
 
   const isCopy = (d.copy ?? 0) > 0;

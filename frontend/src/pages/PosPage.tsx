@@ -155,6 +155,7 @@ export default function PosPage() {
   const [cashGiven, setCashGiven] = useState('');
   /** A sale is only recorded after this second, deliberate click, so a stray tap can't ring one up. */
   const [confirming, setConfirming] = useState(false);
+  /** The discount as typed, in percent of the basket. The sale itself records the shillings. */
   const [discount, setDiscount] = useState('');
   const [discountReason, setDiscountReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -222,7 +223,9 @@ export default function PosPage() {
     setTier(r.priceTier);
     setMethod(r.paymentMethod);
     setMpesaCode(r.paymentMethod === 'MPESA' ? (r.mpesaRef ?? '') : '');
-    setDiscount(r.discount > 0 ? String(r.discount) : '');
+    // The sale kept shillings; show them again as the percentage of this basket.
+    const restoredSubtotal = lines.reduce((sum, l) => sum + l.quantity * l.unitPrice, 0);
+    setDiscount(r.discount > 0 && restoredSubtotal > 0 ? String(Math.round((r.discount / restoredSubtotal) * 10000) / 100) : '');
     setDiscountReason(r.discountReason ?? '');
     setDone(null);
     setCorrecting(r.saleId);
@@ -301,10 +304,15 @@ export default function PosPage() {
   };
 
   const subtotal = cart.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
-  // A discount can never exceed the basket or turn the sale negative.
-  const discountCap = maxDiscountPct == null ? subtotal : Math.floor(subtotal * maxDiscountPct) / 100;
-  const discountAmount = Math.min(Math.max(0, num(discount)), subtotal, discountCap);
-  const discountCapped = maxDiscountPct != null && num(discount) > discountCap + 0.001;
+  // The discount is typed as a percentage of the basket, at most 100% and at most the
+  // person's own limit; the shillings it comes to are what the sale records.
+  const discountPctTyped = Math.max(0, num(discount));
+  // Over 100% is a typing slip: nothing is applied and the sale waits until it is corrected.
+  const discountInvalid = discountPctTyped > 100;
+  const discountPct = discountInvalid ? 0 : Math.min(discountPctTyped, maxDiscountPct ?? 100);
+  const discountAmount = Math.min(Math.round(subtotal * discountPct) / 100, subtotal);
+  const discountCapped = maxDiscountPct != null && discountPctTyped > maxDiscountPct;
+  const pctLabel = (v: number) => v.toLocaleString('en-KE', { maximumFractionDigits: 2 });
   const total = subtotal - discountAmount;
   const change = method === 'CASH' && cashGiven ? num(cashGiven) - total : 0;
 
@@ -795,23 +803,34 @@ export default function PosPage() {
 
               <div className="space-y-1.5">
                 <div className="flex items-center gap-2">
-                  <label className="text-xs font-medium text-muted-foreground shrink-0 w-20">Discount</label>
-                  <Input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    placeholder="0"
-                    value={discount}
-                    onChange={(e) => setDiscount(e.target.value)}
-                    disabled={cart.length === 0}
-                    className="font-mono text-right"
-                  />
+                  <label htmlFor="pos-discount" className="text-xs font-medium text-muted-foreground shrink-0 w-20">Discount</label>
+                  <div className="relative flex-1">
+                    <Input
+                      id="pos-discount"
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      max={maxDiscountPct ?? 100}
+                      step="0.5"
+                      placeholder="0"
+                      value={discount}
+                      onChange={(e) => setDiscount(e.target.value)}
+                      disabled={cart.length === 0}
+                      className="font-mono text-right pr-8"
+                      aria-describedby="pos-discount-unit"
+                    />
+                    <span id="pos-discount-unit" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">%</span>
+                  </div>
                 </div>
-                {discountCapped && (
+                {discountCapped ? (
                   <p className="text-xs text-[#9b2626]">
-                    You can discount at most {maxDiscountPct}% ({money(discountCap)}). Ask a manager for more.
+                    You can discount at most {maxDiscountPct}%. {money(discountAmount)} is applied. Ask a manager for more.
                   </p>
-                )}
+                ) : discountInvalid ? (
+                  <p className="text-xs text-[#9b2626]">A discount can be at most 100%. Correct it to complete the sale.</p>
+                ) : discountAmount > 0 ? (
+                  <p className="text-xs text-muted-foreground text-right">{pctLabel(discountPct)}% of {money(subtotal)} = {money(discountAmount)}</p>
+                ) : null}
                 {discountAmount > 0 && (
                   <Input
                     placeholder="Reason for the discount"
@@ -830,7 +849,7 @@ export default function PosPage() {
                     <span className="font-mono">{money(subtotal)}</span>
                   </div>
                   <div className="flex items-center justify-between text-[#9b2626]">
-                    <span>Discount</span>
+                    <span>Discount ({pctLabel(discountPct)}%)</span>
                     <span className="font-mono">−{money(discountAmount)}</span>
                   </div>
                 </div>
@@ -841,7 +860,7 @@ export default function PosPage() {
                 <span className="font-mono">{money(total)}</span>
               </div>
 
-              <Button className="w-full" size="md" onClick={checkout} loading={submitting} disabled={cart.length === 0 || offline.expired || mpesa.stage !== 'idle'}>
+              <Button className="w-full" size="md" onClick={checkout} loading={submitting} disabled={cart.length === 0 || offline.expired || mpesa.stage !== 'idle' || discountInvalid}>
                 {method === 'MPESA' && !stkLive ? (
                   'Record M-Pesa sale'
                 ) : method === 'MPESA' ? (
@@ -881,6 +900,14 @@ export default function PosPage() {
             <span className="text-muted-foreground">Total</span>
             <span className="font-mono text-base font-semibold">{money(total)}</span>
           </div>
+          {discountAmount > 0 && (
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">Discount</span>
+              <span className="font-mono text-[#9b2626]">
+                {pctLabel(discountPct)}% · −{money(discountAmount)}
+              </span>
+            </div>
+          )}
           <div className="flex justify-between">
             <span className="text-muted-foreground">Items</span>
             <span>{cart.reduce((n, l) => n + l.quantity, 0)} ({cart.length} product{cart.length === 1 ? '' : 's'})</span>
