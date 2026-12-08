@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { authGuard, requireRole, branchScope } from '../middleware/authGuard.js';
+import { standardCategory } from '../lib/productCategories.js';
 
 /**
  * Reporting endpoints — server-side aggregates that respect branch scoping.
@@ -213,7 +214,7 @@ export async function reportRoutes(app: FastifyInstance) {
       branch: r.branch.name,
       title: r.book.title,
       sku: r.book.sku,
-      category: r.book.category ?? '—',
+      category: standardCategory(r.book.category) ?? '—',
       quantity: r.quantity,
       unitPrice: Number(r.price ?? r.book.unitPrice),
       costPrice: Number(r.costPrice ?? r.book.costPrice),

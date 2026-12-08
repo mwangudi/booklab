@@ -4,6 +4,7 @@ import { authGuard, requireRole, isAdmin } from '../middleware/authGuard.js';
 import { requireCapability } from '../middleware/permissions.js';
 import { auditRequest, diff } from '../lib/audit.js';
 import { skuSeries, format as formatSku } from '../lib/skuSeries.js';
+import { standardCategory } from '../lib/productCategories.js';
 import { SYNC_ROLE } from '../lib/outbox.js';
 
 const bookSchema = z.object({
@@ -11,7 +12,7 @@ const bookSchema = z.object({
   author: z.string().optional(),
   isbn: z.string().optional(),
   sku: z.string().min(1),
-  category: z.string().optional(),
+  category: z.string().transform((c) => standardCategory(c) ?? undefined).optional(),
   unit: z.string().min(1).max(40).default('Piece'),
   unitPrice: z.number().nonnegative(),
   priceWholesale: z.number().nonnegative().nullable().optional(),
@@ -49,7 +50,7 @@ export async function bookRoutes(app: FastifyInstance) {
   app.get('/', async (req) => {
     const { q, archived } = req.query as { q?: string; archived?: string };
     const scope = archived === 'only' ? { NOT: { deletedAt: null } } : archived === 'all' ? {} : { deletedAt: null };
-    const books = await app.prisma.book.findMany({
+    const found = await app.prisma.book.findMany({
       where: {
         ...scope,
         ...(q
@@ -57,10 +58,10 @@ export async function bookRoutes(app: FastifyInstance) {
           : {}),
       },
       orderBy: { title: 'asc' },
-      // The catalogue is reference data and the Products page shows it whole; a
-      // 500 cap silently hid stock once the real price list was loaded.
-      take: 5000,
+      // No cap: the Products page shows the catalogue whole, and a cap (500, then 5,000)
+      // silently hid products each time the catalogue outgrew it.
     });
+    const books = found.map((b) => ({ ...b, category: standardCategory(b.category) }));
     // Merged duplicates say which product they were folded into.
     const intoIds = [...new Set(books.map((b) => b.mergedIntoId).filter((v): v is number => v != null))];
     if (intoIds.length === 0) return books;
@@ -311,10 +312,9 @@ export async function bookRoutes(app: FastifyInstance) {
     const lastUsed = new Map<string, number>();
     const assigned: string[] = [];
     const nextSku = (category: string | null): string | null => {
-      const wanted = (category ?? '').trim().toLowerCase();
-      // "Textbook", "textbook " and "TEXTBOOK" are one category here.
+      const wanted = standardCategory(category)?.toLowerCase();
       const forCategory = (s: (typeof series)[number]) =>
-        s.categories.filter((c) => c.category.trim().toLowerCase() === wanted).reduce((n, c) => n + c.count, 0);
+        s.categories.filter((c) => c.category.toLowerCase() === wanted).reduce((n, c) => n + c.count, 0);
       const pick = wanted ? [...series].sort((a, b) => forCategory(b) - forCategory(a))[0] : undefined;
       const s = pick && forCategory(pick) > 0 ? pick : series[0];
       if (!s) return null;
@@ -333,7 +333,7 @@ export async function bookRoutes(app: FastifyInstance) {
       try {
         const createData = {
           title: it.title.trim(),
-          category: it.category?.trim() || null,
+          category: standardCategory(it.category),
           unit: it.unit?.trim() || 'Piece',
           author: it.author?.trim() || null,
           isbn: it.isbn?.trim() || null,

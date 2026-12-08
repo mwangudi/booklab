@@ -6,6 +6,7 @@ import { SYNC_ROLE, enqueueOutbox, recordMovement } from '../lib/outbox.js';
 import { actor, auditRequest, writeAudit } from '../lib/audit.js';
 import { DUE_WINDOW_DAYS, FULL_COUNT_SHARE, daysUntil, nextDueAfter, scheduleStatus, startOfDay, type Frequency } from '../lib/stockTakeSchedule.js';
 import { mergedProductProblem } from '../lib/mergedProducts.js';
+import { standardCategory } from '../lib/productCategories.js';
 
 const stockSetSchema = z.object({ branchId: z.number().int(), bookId: z.number().int(), quantity: z.number().int(), note: z.string().max(200).optional() });
 // Any price omitted is left as it was; an explicit null clears it back to the
@@ -125,7 +126,8 @@ export async function stockRoutes(app: FastifyInstance) {
     const byBook = new Map(stock.map((s) => [s.bookId, s]));
     const soldBy = new Map(sold.map((r) => [r.bookId, r._sum.quantity ?? 0]));
     const adjustedBy = new Map(adjusted.map((r) => [r.bookId, r._count]));
-    return books.map((book) => {
+    return books.map((b) => {
+      const book = { ...b, category: standardCategory(b.category) };
       const existing = byBook.get(book.id);
       const base = existing
         ? { ...existing, book }
@@ -325,7 +327,7 @@ export async function stockRoutes(app: FastifyInstance) {
     return books.map((b) => ({
       sku: b.sku,
       title: b.title,
-      category: b.category ?? '',
+      category: standardCategory(b.category) ?? '',
       unit: b.unit,
       systemQty: qty.get(b.id) ?? 0,
     }));

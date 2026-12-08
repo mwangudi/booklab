@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { writeAudit } from '../lib/audit.js';
 import { newRef } from '../lib/docNumber.js';
+import { standardCategory } from '../lib/productCategories.js';
 
 /**
  * The website's catalogue and order requests. PUBLIC — no sign-in.
@@ -44,7 +45,7 @@ export async function publicCatalogueRoutes(app: FastifyInstance) {
     });
     // Stock changes all day; a minute's caching is plenty for a catalogue.
     reply.header('Cache-Control', 'public, max-age=60');
-    return { items: books, count: books.length };
+    return { items: books.map((b) => ({ ...b, category: standardCategory(b.category) })), count: books.length };
   });
 
   app.post('/requests', { config: { rateLimit: { max: 5, timeWindow: '10 minutes' } } }, async (req, reply) => {

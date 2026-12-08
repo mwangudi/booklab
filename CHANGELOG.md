@@ -3,6 +3,13 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-08 — Category filter finds every spelling; Products shows the whole catalogue
+
+- Choosing a category now finds its products however a price list spelt it: "TEXTBOOK",
+  "TEXT BOOK" and "Textbook" are all Textbook. Applies to Products, Stock levels, the low
+  stock report and the website catalogue. New imports are saved with the standard spelling.
+- Products (and receiving goods) listed only the first 5,000 products by name; the limit is gone.
+
 ## 2026-12-05 — Correct a sale, follow invoices to payment, quicker goods received
 
 Why: in the first weeks of trading, 3 of 4 voided sales were till slips (cash rung up for

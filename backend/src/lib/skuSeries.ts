@@ -1,3 +1,5 @@
+import { standardCategory } from './productCategories.js';
+
 /**
  * SKU series: codes like PL-0714, BS-1173 or ST04041 are a prefix, an optional
  * separator and a zero-padded number. Grouping the catalogue's codes this way gives
@@ -37,7 +39,7 @@ export function skuSeries(rows: Array<{ sku: string; category: string | null; de
     g.digits = Math.max(g.digits, m[3].length);
     g.last = Math.max(g.last, Number(m[3]));
     if (!r.deletedAt) {
-      const c = r.category || 'Other';
+      const c = standardCategory(r.category) ?? 'Other';
       g.cats.set(c, (g.cats.get(c) ?? 0) + 1);
     }
     groups.set(key, g);
