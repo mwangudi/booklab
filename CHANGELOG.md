@@ -9,6 +9,8 @@ All notable changes to Booklab Bookshop. Dates are release dates to production
   "TEXT BOOK" and "Textbook" are all Textbook. Applies to Products, Stock levels, the low
   stock report and the website catalogue. New imports are saved with the standard spelling.
 - Products (and receiving goods) listed only the first 5,000 products by name; the limit is gone.
+- Searching for a product in the till, an invoice or a quotation lists what is in stock first and
+  out-of-stock matches last. In the till, past sales no longer affect the order of search results.
 
 ## 2026-12-05 — Correct a sale, follow invoices to payment, quicker goods received
 

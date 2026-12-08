@@ -419,6 +419,7 @@ export default function InvoiceEditorPage() {
           .sort((a, b) => Number(b.quantity > 0) - Number(a.quantity > 0) || a.book.title.localeCompare(b.book.title))
           .map((s) => ({
             value: String(s.bookId),
+            last: s.quantity <= 0,
             label: `${s.book.title} — ${s.book.sku} · ${s.quantity > 0 ? `${s.quantity} in stock` : 'OUT OF STOCK'}${onInvoice(s.bookId)}`,
           }))),
   ];

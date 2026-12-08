@@ -360,9 +360,10 @@ export default function QuotationEditorPage() {
           .sort((a, b) => a.title.localeCompare(b.title))
           .map((b) => ({ value: String(b.id), label: `${b.title} — ${b.sku}${listed(b.id)}` }))
       : [...(shelf ?? [])]
-          .sort((a, b) => a.book.title.localeCompare(b.book.title))
+          .sort((a, b) => Number(b.quantity > 0) - Number(a.quantity > 0) || a.book.title.localeCompare(b.book.title))
           .map((s) => ({
             value: String(s.bookId),
+            last: s.quantity <= 0,
             label: `${s.book.title} — ${s.book.sku} · ${s.quantity > 0 ? `${s.quantity} in stock` : 'out of stock'}${listed(s.bookId)}`,
           }))),
   ];

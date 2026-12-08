@@ -18,7 +18,7 @@ import { BranchSelect } from '../components/BranchSelect';
 import { Alert, Button, Card, EmptyState, FormField, Input, Modal, Pill } from '../components/ui';
 import { Select2 } from '../components/Select2';
 import { cn } from '../lib/utils';
-import { matchesAny } from '../lib/search';
+import { makeMatcher, matchesAny } from '../lib/search';
 
 interface CartLine {
   bookId: number;
@@ -240,12 +240,18 @@ export default function PosPage() {
 
   const filtered = useMemo(() => {
     const rows = stock ?? [];
-    // Fast movers first so the till finds them without scrolling; anything never
-    // sold falls back to alphabetical order.
-    const ranked = [...rows].sort((a, b) => (b.sold ?? 0) - (a.sold ?? 0) || a.book.title.localeCompare(b.book.title));
-    const q = search.trim().toLowerCase();
-    if (!q) return ranked;
-    return ranked.filter((r) => matchesAny([r.book.title, r.book.sku, r.book.author, r.book.isbn, r.book.category], q));
+    const byTitle = (a: Stock, b: Stock) => a.book.title.localeCompare(b.book.title);
+    const q = search.trim();
+    // Nothing typed: fast movers first, then anything never sold by name.
+    if (!q) return [...rows].sort((a, b) => (b.sold ?? 0) - (a.sold ?? 0) || byTitle(a, b));
+    // Searching: what is on the shelf first, then names containing the text as typed, then
+    // by name. Past sales play no part; out-of-stock matches come last.
+    const { exact } = makeMatcher(q);
+    return rows
+      .filter((r) => matchesAny([r.book.title, r.book.sku, r.book.author, r.book.isbn, r.book.category], q))
+      .map((r) => ({ r, inStock: r.quantity > 0 ? 1 : 0, asTyped: exact(r.book.title) || exact(r.book.sku) || exact(r.book.isbn) ? 1 : 0 }))
+      .sort((a, b) => b.inStock - a.inStock || b.asTyped - a.asTyped || byTitle(a.r, b.r))
+      .map((x) => x.r);
   }, [stock, search]);
 
   // A discount belongs to one basket: when the last line is removed it goes too, so a

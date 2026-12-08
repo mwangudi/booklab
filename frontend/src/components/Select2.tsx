@@ -6,6 +6,8 @@ import { makeMatcher } from '../lib/search';
 export interface Select2Option {
   value: string;
   label: string;
+  /** Listed after every other match when searching (e.g. an out-of-stock product). */
+  last?: boolean;
 }
 
 interface Select2Props {
@@ -60,7 +62,9 @@ export function Select2({
     const m = makeMatcher(query);
     const hits = options.filter((o) => m.test(o.label));
     // What was typed exactly as written comes first ("form 1" before "Form 2 … Book 1").
-    return [...hits.filter((o) => m.exact(o.label)), ...hits.filter((o) => !m.exact(o.label))];
+    // Options marked `last` follow all the others, in the same order among themselves.
+    const rank = (o: Select2Option) => (o.last ? 2 : 0) + (m.exact(o.label) ? 0 : 1);
+    return hits.map((o) => ({ o, r: rank(o) })).sort((a, b) => a.r - b.r).map((x) => x.o);
   }, [options, query, canSearch]);
 
   useEffect(() => {
