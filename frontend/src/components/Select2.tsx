@@ -3,6 +3,9 @@ import { Check, ChevronDown, Search, X } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { makeMatcher } from '../lib/search';
 
+/** Options drawn at once in the open list. */
+const MAX_SHOWN = 100;
+
 export interface Select2Option {
   value: string;
   label: string;
@@ -66,6 +69,9 @@ export function Select2({
     const rank = (o: Select2Option) => (o.last ? 2 : 0) + (m.exact(o.label) ? 0 : 1);
     return hits.map((o) => ({ o, r: rank(o) })).sort((a, b) => a.r - b.r).map((x) => x.o);
   }, [options, query, canSearch]);
+  // A product list holds thousands of options; drawing them all made the list slow to open
+  // and to search. Only the first ones are drawn, and the search narrows the rest.
+  const shown = filtered.length > MAX_SHOWN ? filtered.slice(0, MAX_SHOWN) : filtered;
 
   useEffect(() => {
     if (!open) return;
@@ -79,7 +85,7 @@ export function Select2({
   useEffect(() => {
     if (open) {
       if (canSearch) setTimeout(() => searchRef.current?.focus(), 0);
-      const i = filtered.findIndex((o) => o.value === strValue);
+      const i = shown.findIndex((o) => o.value === strValue);
       setActiveIdx(i >= 0 ? i : 0);
     } else {
       setQuery('');
@@ -106,7 +112,7 @@ export function Select2({
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (!open) return setOpen(true);
-      return setActiveIdx((i) => Math.min(i + 1, filtered.length - 1));
+      return setActiveIdx((i) => Math.min(i + 1, shown.length - 1));
     }
     if (e.key === 'ArrowUp') {
       e.preventDefault();
@@ -114,7 +120,7 @@ export function Select2({
     }
     if (e.key === 'Enter') {
       e.preventDefault();
-      if (open && filtered[activeIdx]) return choose(filtered[activeIdx].value);
+      if (open && shown[activeIdx]) return choose(shown[activeIdx].value);
       return setOpen(true);
     }
   };
@@ -182,7 +188,7 @@ export function Select2({
             {filtered.length === 0 ? (
               <li className="px-3 py-2 text-sm text-muted-foreground text-center">No matches</li>
             ) : (
-              filtered.map((o, i) => {
+              shown.map((o, i) => {
                 const isSel = o.value === strValue;
                 return (
                   <li key={o.value || '__empty'}>
@@ -202,6 +208,11 @@ export function Select2({
                   </li>
                 );
               })
+            )}
+            {filtered.length > shown.length && (
+              <li className="px-3 py-2 text-xs text-muted-foreground text-center">
+                Showing {shown.length} of {filtered.length.toLocaleString()}. Type to narrow the list.
+              </li>
             )}
           </ul>
         </div>

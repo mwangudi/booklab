@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { CheckCircle2, History, LayoutGrid, List, Loader2, Minus, Plus, Printer, Search, ShoppingCart, Smartphone, Trash2, XCircle } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
@@ -19,6 +19,9 @@ import { Alert, Button, Card, EmptyState, FormField, Input, Modal, Pill } from '
 import { Select2 } from '../components/Select2';
 import { cn } from '../lib/utils';
 import { makeMatcher, matchesAny } from '../lib/search';
+
+/** Products drawn at a time in the till's list. */
+const SHOW_STEP = 60;
 
 interface CartLine {
   bookId: number;
@@ -110,6 +113,8 @@ export default function PosPage() {
   const [correcting, setCorrecting] = useState<number | null>(null);
   const [branchId, setBranchId] = useState<number | null>(isAdmin ? (pendingReopen.current?.branchId ?? null) : myBranch);
   const [search, setSearch] = useState('');
+  // The list follows the typing a moment behind, so the box never waits for ~8,500 products.
+  const query = useDeferredValue(search);
   // Products as a list (full names, one per row) or as cards. The till remembers the choice.
   const [view, setView] = useState<'list' | 'grid'>(() => {
     try {
@@ -241,7 +246,7 @@ export default function PosPage() {
   const filtered = useMemo(() => {
     const rows = stock ?? [];
     const byTitle = (a: Stock, b: Stock) => a.book.title.localeCompare(b.book.title);
-    const q = search.trim();
+    const q = query.trim();
     // Nothing typed: fast movers first, then anything never sold by name.
     if (!q) return [...rows].sort((a, b) => (b.sold ?? 0) - (a.sold ?? 0) || byTitle(a, b));
     // Searching: what is on the shelf first, then names containing the text as typed, then
@@ -252,7 +257,12 @@ export default function PosPage() {
       .map((r) => ({ r, inStock: r.quantity > 0 ? 1 : 0, asTyped: exact(r.book.title) || exact(r.book.sku) || exact(r.book.isbn) ? 1 : 0 }))
       .sort((a, b) => b.inStock - a.inStock || b.asTyped - a.asTyped || byTitle(a.r, b.r))
       .map((x) => x.r);
-  }, [stock, search]);
+  }, [stock, query]);
+
+  // Drawing every product made the till slow to open and to search, so only the first
+  // matches are drawn; the rest come with "Show more" or a narrower search.
+  const [showCount, setShowCount] = useState(SHOW_STEP);
+  useEffect(() => setShowCount(SHOW_STEP), [query, branchId]);
 
   // A discount belongs to one basket: when the last line is removed it goes too, so a
   // percentage typed for one customer never lands on the next one's basket.
@@ -629,10 +639,10 @@ export default function PosPage() {
                   view === 'grid' ? 'grid sm:grid-cols-2 xl:grid-cols-3 gap-2.5' : 'flex flex-col gap-1.5',
                 )}
               >
-                {filtered.map((row, i) => {
+                {filtered.slice(0, showCount).map((row, i) => {
                   const remaining = row.quantity - inCart(row.bookId);
                   const soldOut = remaining <= 0;
-                  const topSeller = !search.trim() && i < 6 && (row.sold ?? 0) > 0;
+                  const topSeller = !query.trim() && i < 6 && (row.sold ?? 0) > 0;
                   const tag = topSeller ? <Pill tone="amber">Top seller</Pill> : row.book.category && <Pill tone="blue">{row.book.category}</Pill>;
                   const stock = (
                     <span className={cn('text-[11px] whitespace-nowrap', soldOut ? 'text-[#9b2626]' : 'text-muted-foreground')}>
@@ -684,6 +694,15 @@ export default function PosPage() {
                     </button>
                   );
                 })}
+                {filtered.length > showCount && (
+                  <div className={cn('py-2 text-center text-xs text-muted-foreground', view === 'grid' && 'col-span-full')}>
+                    Showing {fmt(showCount)} of {fmt(filtered.length)}. Type more of the name or code to narrow it, or{' '}
+                    <button type="button" onClick={() => setShowCount((n) => n + SHOW_STEP)} className="font-medium text-primary hover:underline">
+                      show more
+                    </button>
+                    .
+                  </div>
+                )}
               </div>
             )}
           </Card>

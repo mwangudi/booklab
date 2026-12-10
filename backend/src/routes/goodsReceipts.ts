@@ -7,6 +7,7 @@ import { auditRequest, diff } from '../lib/audit.js';
 import { SYNC_ROLE, recordMovement, queueGoodsReceipt, queueSupplierPayment } from '../lib/outbox.js';
 import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries, seriesStem } from '../lib/docNumber.js';
 import { mergedProductProblem } from '../lib/mergedProducts.js';
+import { invalidateCatalogue } from '../lib/catalogueCache.js';
 
 const supplierSchema = z.object({
   name: z.string().min(1).max(160),
@@ -318,6 +319,8 @@ export async function goodsReceiptRoutes(app: FastifyInstance) {
       return done;
     });
     if (!posted) return reply.code(409).send({ error: 'This goods receipt has already been posted.' });
+    // Posting sets products' cost prices.
+    invalidateCatalogue();
 
     await auditRequest(app.prisma, req, {
       entity: 'goods.receipt', entityId: id, branchId: grn.branchId, action: 'POST',

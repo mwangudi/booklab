@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, ChevronsUpDown, ChevronUp, ChevronDown, Filter, Search, X } from 'lucide-react';
 import { cn } from '../lib/utils';
@@ -46,6 +46,16 @@ export interface PresetFilter<T> {
   options: Array<{ value: string; label: string; test: (row: T) => boolean }>;
 }
 
+/** What a server-paged table asks for: one page, with the search, filters and sort applied. */
+export interface RemoteQuery {
+  offset: number;
+  limit: number;
+  q: string;
+  sort: { key: string; dir: 'asc' | 'desc' } | null;
+  /** Active filter values by key (e.g. cost_min), blank ones left out. */
+  filters: Record<string, string>;
+}
+
 interface DataTableProps<T> {
   data: T[];
   columns: Column<T>[];
@@ -70,6 +80,18 @@ interface DataTableProps<T> {
    * address settings must use other names (e.g. ?branchId=, not ?branch=).
    */
   urlState?: boolean;
+  /**
+   * Server paging, as a jTable does: `data` is just the page shown, and the table reports
+   * the page, search, filters and sort through `onQuery` for the server to apply. Only
+   * range filters and preset-free columns are supported this way.
+   */
+  remote?: {
+    /** Rows matching the search and filters, across all pages. */
+    total: number;
+    /** Rows before any search or filter, for "filtered from". */
+    unfiltered?: number;
+    onQuery: (q: RemoteQuery) => void;
+  };
 }
 
 const textOf = (h: ReactNode, fallback: string) => (typeof h === 'string' ? h : fallback);
@@ -115,6 +137,7 @@ export function DataTable<T>({
   filters = [],
   urlState = true,
   depsKey = '',
+  remote,
 }: DataTableProps<T>) {
   const state = useTableState(urlState);
   const query = state.get('q');
@@ -172,6 +195,7 @@ export function DataTable<T>({
 
   const filterKey = active.map((a) => a.keys.map((k) => `${k}=${state.get(k)}`).join('&')).join('|');
   const filtered = useMemo(() => {
+    if (remote) return data;
     let rows = data;
     for (const f of filters) {
       const opt = f.options.find((o) => o.value === state.get(f.key));
@@ -204,7 +228,7 @@ export function DataTable<T>({
   }, [data, query, searchable, filterKey, colSig]);
 
   const sorted = useMemo(() => {
-    if (!sort) return filtered;
+    if (remote || !sort) return filtered;
     const col = columns.find((c) => c.key === sort.key);
     if (!col?.accessor) return filtered;
     const acc = col.accessor;
@@ -218,11 +242,39 @@ export function DataTable<T>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filtered, sort, colSig]);
 
-  const pageCount = Math.max(1, Math.ceil(sorted.length / pageSize));
+  const total = remote ? remote.total : sorted.length;
+  const unfiltered = remote ? remote.unfiltered ?? remote.total : data.length;
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const safePage = Math.min(page, pageCount - 1);
-  const pageRows = sorted.slice(safePage * pageSize, safePage * pageSize + pageSize);
-  const showFrom = sorted.length === 0 ? 0 : safePage * pageSize + 1;
-  const showTo = Math.min((safePage + 1) * pageSize, sorted.length);
+  const pageRows = remote ? data : sorted.slice(safePage * pageSize, safePage * pageSize + pageSize);
+  const showFrom = total === 0 ? 0 : safePage * pageSize + 1;
+  const showTo = Math.min((safePage + 1) * pageSize, total);
+
+  // Server paging: ask for the page in view whenever it or the search, filters or sort
+  // change. Typing waits a moment, so each letter does not send a request.
+  const onQuery = useRef(remote?.onQuery);
+  onQuery.current = remote?.onQuery;
+  const remoteFilters = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const a of active) for (const k of a.keys) out[k] = state.get(k);
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filterKey]);
+  const lastQ = useRef(query);
+  useEffect(() => {
+    if (!remote) return;
+    const send = () => onQuery.current?.({ offset: page * pageSize, limit: pageSize, q: query.trim(), sort, filters: remoteFilters });
+    const typing = lastQ.current !== query;
+    lastQ.current = query;
+    if (!typing) return send();
+    const t = setTimeout(send, 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!remote, page, pageSize, query, sort, remoteFilters]);
+  // A narrower search can leave the page past the end: go back to the last one.
+  useEffect(() => {
+    if (remote && page > pageCount - 1) setPage(pageCount - 1);
+  }, [remote, page, pageCount]);
 
   const setFilter = (patch: Record<string, string>) => {
     state.set(patch);
@@ -526,8 +578,8 @@ export function DataTable<T>({
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs text-muted-foreground">
         <span>
           Showing <b className="text-foreground">{showFrom}</b>–<b className="text-foreground">{showTo}</b> of{' '}
-          <b className="text-foreground">{sorted.length}</b>
-          {sorted.length !== data.length && <> (filtered from {data.length})</>}
+          <b className="text-foreground">{total.toLocaleString()}</b>
+          {total !== unfiltered && <> (filtered from {unfiltered.toLocaleString()})</>}
         </span>
         <div className="flex items-center gap-2">
           <span>

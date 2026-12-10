@@ -3,6 +3,17 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-10 — Faster product loading and search
+
+- Products: the page now fetches one page of products at a time from the server. Search,
+  category, price filters, sorting, branch columns, Duplicates and Archived are worked out
+  on the server, so the page no longer downloads the whole catalogue (about 8,500 products).
+- The server keeps the product list ready in memory (refreshed whenever a product changes, and
+  at least every 30 seconds), so the till and Stock levels load it in milliseconds; an
+  unchanged list is not downloaded again.
+- Till: draws the first 60 matches with "show more", so it opens and searches quickly.
+  Invoice and quotation product pickers draw the first 100 matches.
+
 ## 2026-12-08 — Category filter finds every spelling; Products shows the whole catalogue
 
 - Choosing a category now finds its products however a price list spelt it: "TEXTBOOK",

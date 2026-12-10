@@ -1,10 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { authGuard, requireRole, isAdmin } from '../middleware/authGuard.js';
+import type { Book } from '@prisma/client';
+import { authGuard, requireRole, isAdmin, branchScope } from '../middleware/authGuard.js';
 import { requireCapability } from '../middleware/permissions.js';
 import { auditRequest, diff } from '../lib/audit.js';
 import { skuSeries, format as formatSku } from '../lib/skuSeries.js';
 import { standardCategory } from '../lib/productCategories.js';
+import { invalidateCatalogue, liveCatalogue } from '../lib/catalogueCache.js';
+import { catalogueSummary, duplicatesOf, productPage, type Shelf } from '../lib/productPage.js';
 import { SYNC_ROLE } from '../lib/outbox.js';
 
 const bookSchema = z.object({
@@ -37,6 +40,26 @@ const importItemSchema = z.object({
   priceSchool: z.number().nonnegative().nullable().optional(),
 });
 const importSchema = z.object({ items: z.array(importItemSchema).min(1).max(5000) });
+// A filter value that is not a number is ignored, as the table itself does, rather than refusing the page.
+const optNum = z.preprocess((v) => {
+  const n = v === '' || v == null ? NaN : Number(v);
+  return Number.isFinite(n) ? n : undefined;
+}, z.number().optional());
+const pageQuerySchema = z.object({
+  offset: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(200).default(12),
+  q: z.string().default('').transform((s) => s.slice(0, 200)),
+  category: z.string().default('').transform((s) => s.slice(0, 100)),
+  archived: z.enum(['only', '']).default(''),
+  dups: z.enum(['1', '']).default(''),
+  branchId: z.coerce.number().int().positive().optional(),
+  sort: z.string().default('').transform((s) => s.slice(0, 20)),
+  dir: z.enum(['asc', 'desc']).default('asc'),
+  cost_min: optNum,
+  cost_max: optNum,
+  price_min: optNum,
+  price_max: optNum,
+});
 const mergeSchema = z.object({ intoId: z.number().int().positive() });
 
 /** A merge refused part-way: the transaction is rolled back and the message shown as is. */
@@ -47,8 +70,19 @@ export async function bookRoutes(app: FastifyInstance) {
 
   // Archived (soft-deleted) products stay in the database so historical sales
   // keep their detail, but they are hidden unless explicitly requested.
-  app.get('/', async (req) => {
+  app.get('/', async (req, reply) => {
     const { q, archived } = req.query as { q?: string; archived?: string };
+    // The usual call, the whole live catalogue, comes from the in-memory copy. Its version is
+    // the ETag, so a browser holding the same list gets "not modified" and downloads nothing.
+    if (!q && archived !== 'only' && archived !== 'all') {
+      const { etag: hash, books } = await liveCatalogue(app.prisma);
+      const etag = `"books-${hash}"`;
+      reply.header('ETag', etag).header('Cache-Control', 'private, no-cache');
+      // nginx marks the ETag weak (W/) when it compresses the reply.
+      const sent = String(req.headers['if-none-match'] ?? '').split(',').map((t) => t.trim().replace(/^W\//, ''));
+      if (sent.includes(etag)) return reply.code(304).send();
+      return books;
+    }
     const scope = archived === 'only' ? { NOT: { deletedAt: null } } : archived === 'all' ? {} : { deletedAt: null };
     const found = await app.prisma.book.findMany({
       where: {
@@ -69,6 +103,43 @@ export async function bookRoutes(app: FastifyInstance) {
       (await app.prisma.book.findMany({ where: { id: { in: intoIds } }, select: { id: true, sku: true, title: true } })).map((b) => [b.id, b]),
     );
     return books.map((b) => (b.mergedIntoId == null ? b : { ...b, mergedInto: into.get(b.mergedIntoId) ?? null }));
+  });
+
+  // One page of the Products table: search, filters and sort over the whole catalogue on the
+  // server, and only the rows shown sent back, with the figures for the cards above the table.
+  app.get('/page', async (req, reply) => {
+    const p = pageQuerySchema.parse(req.query);
+    const archived = p.archived === 'only';
+    let books: Book[];
+    if (archived) {
+      const found = await app.prisma.book.findMany({ where: { NOT: { deletedAt: null } }, orderBy: { title: 'asc' } });
+      const intoIds = [...new Set(found.map((b) => b.mergedIntoId).filter((v): v is number => v != null))];
+      const into = new Map(
+        (await app.prisma.book.findMany({ where: { id: { in: intoIds } }, select: { id: true, sku: true, title: true } })).map((b) => [b.id, b]),
+      );
+      books = found.map((b) => ({ ...b, category: standardCategory(b.category), mergedInto: b.mergedIntoId == null ? null : into.get(b.mergedIntoId) ?? null }));
+    } else {
+      books = (await liveCatalogue(app.prisma)).books;
+    }
+    // Duplicates are looked for among live products only.
+    const dups = archived ? undefined : duplicatesOf(books);
+    let shelf: Map<number, Shelf> | undefined;
+    if (p.branchId != null && !archived) {
+      const branchId = branchScope(req, reply, p.branchId);
+      const rows = await app.prisma.stock.findMany({ where: { branchId }, select: { bookId: true, quantity: true, price: true } });
+      shelf = new Map(rows.map((s) => [s.bookId, s]));
+    }
+    const page = productPage(books, {
+      offset: p.offset,
+      limit: p.limit,
+      q: p.q,
+      category: p.category,
+      dupsOnly: p.dups === '1' && !archived,
+      sort: p.sort,
+      dir: p.dir,
+      ranges: { cost: { min: p.cost_min, max: p.cost_max }, price: { min: p.price_min, max: p.price_max } },
+    }, { shelf, dups });
+    return { ...page, summary: catalogueSummary(books, dups) };
   });
 
   // The SKU series in use and the next free code in each, for the new-product form.
@@ -273,6 +344,7 @@ export async function bookRoutes(app: FastifyInstance) {
       for (let attempt = 1; ; attempt++) {
         try {
           result = await runMerge();
+          invalidateCatalogue();
           break;
         } catch (e) {
           const deadlock = (e as { code?: string }).code === 'P2034' || /deadlock/i.test((e as Error).message ?? '');

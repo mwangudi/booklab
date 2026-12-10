@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Archive, ArchiveRestore, BookOpen, CheckCircle2, Copy, Download, FileUp, GitMerge, Grid3x3, Pencil, Plus, Upload } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
@@ -10,13 +10,23 @@ import { PRODUCT_CATEGORIES } from '../lib/categories';
 import { csvToItems, type ImportItem } from '../lib/csv';
 import { downloadCsv } from '../lib/reportExport';
 import { useBranches, BranchSelect } from '../components/BranchSelect';
-import type { Book, Stock } from '../types';
-import { DataTable, type Column } from '../components/DataTable';
+import type { Book, Money, Stock } from '../types';
+import { DataTable, type Column, type RemoteQuery } from '../components/DataTable';
 import { Alert, Button, Card, KpiCard, Loading, Modal, PageHeader, Pill, RowAction, RowActions, Td, Th } from '../components/ui';
 import { Select2 } from '../components/Select2';
 import { ProductGrid } from '../components/ProductGrid';
 import { MergeProductModal } from '../components/MergeProductModal';
 import { findDuplicates } from '../lib/duplicates';
+
+/** A row of the Products table as the server pages it. */
+type BookRow = Book & { onHand?: number; branchPrice?: Money | null; dupSet?: number | null };
+interface BookPage {
+  rows: BookRow[];
+  total: number;
+  /** Products in the chosen list (category, duplicates) before the search and price filters. */
+  base: number;
+  summary: { products: number; categoriesUsed: number; avgRetail: number; dupGroups: number };
+}
 
 export default function ProductsPage() {
   const { canManage, isAdmin, branchId: myBranch } = useAuth();
@@ -32,14 +42,88 @@ export default function ProductsPage() {
   const [dupMode, setDupMode] = useState(false);
   const [mergeTarget, setMergeTarget] = useState<Book | null>(null);
   const [mergeNotice, setMergeNotice] = useState<string | null>(null);
-  const { data: books, loading, refresh } = useApi<Book[]>(`/api/books${showArchived ? '?archived=only' : ''}`, [showArchived]);
   const [category, setCategory] = useState('');
 
   // Optional branch lens: pick one and the table gains that branch's on-hand
   // quantity and price override, so the catalogue can be read per shop.
   const { data: branches } = useBranches();
   const [branchId, setBranchId] = useState<number | null>(isAdmin ? null : myBranch);
-  const { data: branchStock, refresh: refreshStock } = useApi<Stock[]>(branchId ? `/api/stock/branch/${branchId}` : null, [branchId]);
+  const showDups = dupMode && !showArchived;
+
+  // The table asks the server for one page at a time; search, filters and sort are applied there.
+  // Which list the table shows; a change starts a fresh table, and a page asked for by the
+  // previous one is not fetched for the new list.
+  const listKey = `${showDups ? 'dups' : 'all'}|${showArchived}|${category}`;
+  const [tableQuery, setTableQuery] = useState<(RemoteQuery & { listKey: string }) | null>(null);
+  const pagePath = useMemo(() => {
+    if (!tableQuery || tableQuery.listKey !== listKey) return null;
+    const p = new URLSearchParams({ offset: String(tableQuery.offset), limit: String(tableQuery.limit) });
+    if (tableQuery.q) p.set('q', tableQuery.q);
+    if (category) p.set('category', category);
+    if (showArchived) p.set('archived', 'only');
+    else if (branchId) p.set('branchId', String(branchId));
+    if (showDups) p.set('dups', '1');
+    if (tableQuery.sort) {
+      p.set('sort', tableQuery.sort.key);
+      p.set('dir', tableQuery.sort.dir);
+    }
+    for (const [k, v] of Object.entries(tableQuery.filters)) p.set(k, v);
+    return `/api/books/page?${p.toString()}`;
+  }, [tableQuery, listKey, category, showArchived, branchId, showDups]);
+  const { data: pageData, loading, error: pageError, refresh: refreshPage } = useApi<BookPage>(gridMode ? null : pagePath);
+
+  // The whole catalogue, only while something needs all of it: the grid, or choosing a product
+  // to merge into. Fetched afresh each time one opens; a refresh while open keeps the list shown.
+  const wantAll = gridMode || !!mergeTarget;
+  const [books, setBooks] = useState<Book[] | null>(null);
+  const [allError, setAllError] = useState<string | null>(null);
+  const [allTick, setAllTick] = useState(0);
+  useEffect(() => {
+    if (!wantAll) {
+      setBooks(null);
+      return;
+    }
+    let cancelled = false;
+    setAllError(null);
+    api
+      .get<Book[]>('/api/books')
+      .then((r) => !cancelled && setBooks(r))
+      .catch((e) => !cancelled && setAllError(e instanceof ApiError ? e.message : 'Could not load the products.'));
+    return () => {
+      cancelled = true;
+    };
+  }, [wantAll, allTick]);
+  const refresh = () => {
+    refreshPage();
+    if (wantAll) setAllTick((n) => n + 1);
+  };
+  // The chosen branch's shelf, for the grid only. Cleared whenever the branch or the grid
+  // changes, so the grid never edits against another branch's figures.
+  const [branchStock, setBranchStock] = useState<Stock[] | null>(null);
+  const [stockTick, setStockTick] = useState(0);
+  const refreshStock = () => setStockTick((n) => n + 1);
+  const shelfFor = useRef<number | null>(null);
+  useEffect(() => {
+    if (!gridMode || !branchId) {
+      setBranchStock(null);
+      shelfFor.current = null;
+      return;
+    }
+    // A new branch starts empty; a refresh of the same one keeps its figures shown.
+    if (shelfFor.current !== branchId) setBranchStock(null);
+    let cancelled = false;
+    api
+      .get<Stock[]>(`/api/stock/branch/${branchId}`)
+      .then((r) => {
+        if (cancelled) return;
+        shelfFor.current = branchId;
+        setBranchStock(r);
+      })
+      .catch((e) => !cancelled && setAllError(e instanceof ApiError ? e.message : 'Could not load the branch stock.'));
+    return () => {
+      cancelled = true;
+    };
+  }, [gridMode, branchId, stockTick]);
   const stockByBook = useMemo(
     () => new Map((branchStock ?? []).map((s) => [s.bookId, s])),
     [branchStock],
@@ -131,18 +215,17 @@ export default function ProductsPage() {
     );
 
   const all = books ?? [];
-  // Possible duplicates among live products: same words in any order, short forms evened out.
-  const dups = useMemo(() => (showArchived ? new Map() : findDuplicates(all)), [all, showArchived]);
-  const dupGroups = useMemo(() => new Set([...dups.values()].map((d) => d.group)).size, [dups]);
-  const showDups = dupMode && !showArchived;
-  const rows = useMemo(() => {
-    const inCategory = category ? all.filter((b) => b.category === category) : all;
-    return showDups ? inCategory.filter((b) => dups.has(b.id)) : inCategory;
-  }, [all, category, showDups, dups]);
-  const catalogueValue = all.reduce((s, b) => s + num(b.unitPrice), 0);
-  const categoriesUsed = new Set(all.map((b) => b.category).filter(Boolean)).size;
+  const summary = pageData?.summary;
+  const dupGroups = summary?.dupGroups ?? 0;
+  // The grid edits the whole category, so it works from the full list.
+  const gridRows = useMemo(() => (category ? all.filter((b) => b.category === category) : all), [all, category]);
+  // Possible duplicates of the product being merged, suggested first in the merge window.
+  const mergeSuggestions = useMemo(
+    () => (mergeTarget && books ? findDuplicates(books).get(mergeTarget.id)?.others : undefined),
+    [mergeTarget, books],
+  );
 
-  const columns: Column<Book>[] = [
+  const columns: Column<BookRow>[] = [
     {
       key: 'title',
       header: 'Title',
@@ -183,16 +266,17 @@ export default function ProductsPage() {
     },
   ];
 
-  if (branchId) {
+  // Archived products are off every till, so there is no branch stock to show for them.
+  if (branchId && !showArchived) {
     const branchName = branches?.find((b) => b.id === branchId)?.name ?? 'Branch';
     columns.splice(4, 0, {
       key: 'onHand',
       header: `${branchName} qty`,
       align: 'right',
-      accessor: (b) => stockByBook.get(b.id)?.quantity ?? 0,
+      accessor: (b) => b.onHand ?? 0,
       sortable: true,
       render: (b) => {
-        const q = stockByBook.get(b.id)?.quantity ?? 0;
+        const q = b.onHand ?? 0;
         return <Pill tone={q <= 0 ? 'red' : q < 5 ? 'amber' : 'green'}>{fmt(q)}</Pill>;
       },
     });
@@ -200,10 +284,10 @@ export default function ProductsPage() {
       key: 'branchPrice',
       header: `${branchName} price`,
       align: 'right',
-      accessor: (b) => num(stockByBook.get(b.id)?.price ?? b.unitPrice),
+      accessor: (b) => num(b.branchPrice ?? b.unitPrice),
       sortable: true,
       render: (b) => {
-        const override = stockByBook.get(b.id)?.price;
+        const override = b.branchPrice;
         return override == null
           ? <span className="text-muted-foreground text-xs">retail</span>
           : <span className="font-mono">{money(override)}</span>;
@@ -216,9 +300,9 @@ export default function ProductsPage() {
     columns.unshift({
       key: 'dupSet',
       header: 'Set',
-      accessor: (b) => dups.get(b.id)?.group ?? 0,
+      accessor: (b) => b.dupSet ?? 0,
       sortable: true,
-      render: (b) => <span className="font-mono text-xs text-muted-foreground">#{dups.get(b.id)?.group}</span>,
+      render: (b) => <span className="font-mono text-xs text-muted-foreground">#{b.dupSet}</span>,
     });
   }
 
@@ -314,11 +398,12 @@ export default function ProductsPage() {
       />
 
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
-        <KpiCard label="Products" value={fmt(all.length)} tone="blue" icon={<BookOpen className="h-4 w-4" />} />
-        <KpiCard label="Categories in use" value={fmt(categoriesUsed)} tone="purple" />
-        <KpiCard label="Avg. retail price" value={money(all.length ? catalogueValue / all.length : 0)} tone="green" />
+        <KpiCard label="Products" value={summary ? fmt(summary.products) : '…'} tone="blue" icon={<BookOpen className="h-4 w-4" />} />
+        <KpiCard label="Categories in use" value={summary ? fmt(summary.categoriesUsed) : '…'} tone="purple" />
+        <KpiCard label="Avg. retail price" value={summary ? money(summary.avgRetail) : '…'} tone="green" />
       </div>
 
+      {(pageError || allError) && <Alert tone="red">{pageError || allError}</Alert>}
       {mergeNotice && (
         <Alert tone="green">
           <div className="flex items-start justify-between gap-3">
@@ -340,7 +425,7 @@ export default function ProductsPage() {
       <Card className="p-4">
         {/* Only the first load shows the spinner: a refresh after saving the grid must
             not unmount it, or the "Saved" confirmation would vanish with it. */}
-        {loading && !books ? (
+        {gridMode && (!books || (branchId != null && branchStock == null)) ? (
           <Loading />
         ) : gridMode ? (
           <div className="space-y-3">
@@ -354,7 +439,7 @@ export default function ProductsPage() {
             options={[{ value: '', label: 'All categories' }, ...PRODUCT_CATEGORIES.map((c) => ({ value: c, label: c }))]}
           />
           <ProductGrid
-            books={rows}
+            books={gridRows}
             branchId={branchId}
             branchName={branches?.find((b) => b.id === branchId)?.name ?? 'this branch'}
             shelf={stockByBook}
@@ -371,15 +456,19 @@ export default function ProductsPage() {
           />
           </div>
         ) : (
+          // Dimmed while the next page loads, so rows of the page before are not acted on.
+          <div className={loading && pageData ? 'pointer-events-none opacity-60 transition-opacity' : 'transition-opacity'} aria-busy={loading}>
           <DataTable
-            // Duplicates sort by set so the copies of one product sit together.
-            key={showDups ? 'dups' : 'all'}
-            data={rows}
+            // Duplicates sort by set so the copies of one product sit together. A new list
+            // (category, archived, duplicates) starts again on page 1.
+            key={listKey}
+            data={pageData?.rows ?? []}
+            remote={{ total: pageData?.total ?? 0, unfiltered: pageData?.base, onQuery: (q) => setTableQuery({ ...q, listKey }) }}
             columns={columns}
             searchable={(b) => `${b.title} ${b.author ?? ''} ${b.sku} ${b.isbn ?? ''} ${b.category ?? ''}`}
             searchPlaceholder="Search title, author, SKU, ISBN…"
             initialSort={showDups ? { key: 'dupSet', dir: 'asc' } : { key: 'title', dir: 'asc' }}
-            emptyText={showDups ? 'No likely duplicates found.' : 'No products yet. Add your first product to get started.'}
+            emptyText={!pageData ? (pageError ? 'The products could not be loaded.' : 'Loading…') : showDups ? 'No likely duplicates found.' : 'No products yet. Add your first product to get started.'}
             pageSize={12}
             rowKey={(b) => b.id}
             rightSlot={
@@ -400,6 +489,7 @@ export default function ProductsPage() {
               )
             }
           />
+          </div>
         )}
       </Card>
 
@@ -514,10 +604,14 @@ export default function ProductsPage() {
           )}
         </div>
       </Modal>
+      <Modal open={!!mergeTarget && !books} onClose={() => setMergeTarget(null)} title="Merge into another product">
+        {allError ? <Alert tone="red">{allError}</Alert> : <Loading />}
+      </Modal>
       <MergeProductModal
-        source={mergeTarget}
+        // Opens once the products to choose from have loaded, so the likely match is preselected.
+        source={books ? mergeTarget : null}
         books={all}
-        suggested={mergeTarget ? dups.get(mergeTarget.id)?.others : undefined}
+        suggested={mergeSuggestions}
         onClose={() => setMergeTarget(null)}
         onMerged={(message) => {
           setMergeTarget(null);

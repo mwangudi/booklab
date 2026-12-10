@@ -7,6 +7,7 @@ import { actor, auditRequest, writeAudit } from '../lib/audit.js';
 import { DUE_WINDOW_DAYS, FULL_COUNT_SHARE, daysUntil, nextDueAfter, scheduleStatus, startOfDay, type Frequency } from '../lib/stockTakeSchedule.js';
 import { mergedProductProblem } from '../lib/mergedProducts.js';
 import { standardCategory } from '../lib/productCategories.js';
+import { invalidateCatalogue, liveCatalogue } from '../lib/catalogueCache.js';
 
 const stockSetSchema = z.object({ branchId: z.number().int(), bookId: z.number().int(), quantity: z.number().int(), note: z.string().max(200).optional() });
 // Any price omitted is left as it was; an explicit null clears it back to the
@@ -105,8 +106,8 @@ export async function stockRoutes(app: FastifyInstance) {
     const scoped = branchScope(req, reply, Number(branchId));
     const since = new Date();
     since.setDate(since.getDate() - POPULAR_DAYS);
-    const [books, stock, sold, adjusted] = await Promise.all([
-      app.prisma.book.findMany({ where: { deletedAt: null }, orderBy: { title: 'asc' } }),
+    const [{ books }, stock, sold, adjusted] = await Promise.all([
+      liveCatalogue(app.prisma),
       app.prisma.stock.findMany({ where: { branchId: scoped } }),
       // Units moved at this branch recently — drives the "top sellers first"
       // ordering at the till. Voided sales must not count towards popularity.
@@ -126,8 +127,8 @@ export async function stockRoutes(app: FastifyInstance) {
     const byBook = new Map(stock.map((s) => [s.bookId, s]));
     const soldBy = new Map(sold.map((r) => [r.bookId, r._sum.quantity ?? 0]));
     const adjustedBy = new Map(adjusted.map((r) => [r.bookId, r._count]));
-    return books.map((b) => {
-      const book = { ...b, category: standardCategory(b.category) };
+    // The catalogue's categories are already in their standard spelling.
+    return books.map((book) => {
       const existing = byBook.get(book.id);
       const base = existing
         ? { ...existing, book }
@@ -700,6 +701,8 @@ export async function stockRoutes(app: FastifyInstance) {
         if (touched) summary.products += 1;
       }
     }, { timeout: 120_000 });
+    // Names and catalogue prices may have changed in that transaction.
+    invalidateCatalogue();
 
     return summary;
   });
