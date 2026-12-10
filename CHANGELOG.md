@@ -13,6 +13,9 @@ All notable changes to Booklab Bookshop. Dates are release dates to production
   unchanged list is not downloaded again.
 - Till: draws the first 60 matches with "show more", so it opens and searches quickly.
   Invoice and quotation product pickers draw the first 100 matches.
+- Search: a word typed must match the start of a word, so "graph book" no longer lists Geography
+  textbooks ("graph" inside "geography", "book" inside "Textbook"). Words with a digit (codes,
+  ISBNs, sizes like 96PGS) still match anywhere.
 
 ## 2026-12-08 — Category filter finds every spelling; Products shows the whole catalogue
 
