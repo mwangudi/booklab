@@ -239,7 +239,8 @@ export async function printDeliveryNote(inv: Invoice): Promise<void> {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10);
   doc.setTextColor(...TEXT_RGB);
-  doc.text(`NO: ${inv.deliveryNoteNo ?? inv.number}`, 40, y);
+  // The number comes when the invoice is issued; a draft's note says so rather than show the invoice number.
+  doc.text(`NO: ${inv.deliveryNoteNo ?? 'DRAFT'}`, 40, y);
   doc.text(`DATE: ${dmy(inv.deliveredAt ?? inv.issueDate)}`, w - 40, y, { align: 'right' });
   y += 16;
 
@@ -279,7 +280,7 @@ export async function printDeliveryNote(inv: Invoice): Promise<void> {
   doc.setTextColor(...TEXT_RGB);
   doc.text('Goods received in good order and condition.', 40, y + 16);
   signatureBlock(doc, y + 10, inv);
-  doc.save(`delivery-note-${inv.deliveryNoteNo ?? inv.number}.pdf`);
+  doc.save(`delivery-note-${inv.deliveryNoteNo ?? `draft-${inv.number}`}.pdf`);
 }
 
 /** Customer statement with ageing summary and a running balance. */

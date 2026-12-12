@@ -76,21 +76,25 @@ async function laptopSeries(prisma: FastifyInstance['prisma'], requested: string
   // on the laptop lands in an earlier year's series: report every year, not just this one.
   const [invoices, notes, quotes, receipts] = await Promise.all([
     prisma.invoice.findMany({ where: { number: { startsWith: 'INV-', contains: `-${code}-` } }, select: { number: true } }),
-    prisma.invoice.findMany({ where: { deliveryNoteNo: { startsWith: 'DN-', contains: `-${code}-` } }, select: { deliveryNoteNo: true } }),
+    prisma.invoice.findMany({ where: { OR: [{ deliveryNoteNo: { startsWith: 'DN-' } }, { deliveryNoteNo: { startsWith: 'DLV-' } }], deliveryNoteNo: { contains: `-${code}-` } }, select: { deliveryNoteNo: true } }),
     prisma.quotation.findMany({ where: { number: { startsWith: `QTN-${year}-${code}-` } }, select: { number: true } }),
     prisma.goodsReceipt.findMany({ where: { number: { startsWith: `GRN-${code}-` } }, select: { number: true } }),
   ]);
   const series: Record<string, number> = {
     [`INV-${year}-${code}-`]: 0,
-    [`DN-${year}-${code}-`]: 0,
+    // Delivery notes: DLV-… now, carrying on the count of the older DN-… numbers.
+    [`DLV-${year}-${code}-`]: 0,
     [`QTN-${year}-${code}-`]: highestInSeries(`QTN-${year}-${code}-`, quotes.map((r) => r.number)),
     [`GRN-${code}-`]: highestInSeries(`GRN-${code}-`, receipts.map((r) => r.number)),
   };
-  const pattern = new RegExp(`^((?:INV|DN)-\\d{4}-${code}-)(\\d+)$`);
+  const pattern = new RegExp(`^((?:INV|DN|DLV)-\\d{4}-${code}-)(\\d+)$`);
   for (const no of [...invoices.map((r) => r.number), ...notes.map((r) => r.deliveryNoteNo)]) {
     const m = no ? pattern.exec(no) : null;
-    if (m) series[m[1]] = Math.max(series[m[1]] ?? 0, Number(m[2]));
+    const stem = m?.[1].replace(/^DN-/, 'DLV-');
+    if (m && stem) series[stem] = Math.max(series[stem] ?? 0, Number(m[2]));
   }
+  // A laptop not yet updated still numbers delivery notes DN-…: give it the same floor.
+  for (const [stem, max] of Object.entries(series)) if (stem.startsWith('DLV-')) series[stem.replace(/^DLV-/, 'DN-')] = max;
   return series;
 }
 

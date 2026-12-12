@@ -98,7 +98,7 @@ export default function InvoicesPage() {
           <Link to={invoicePath(r)} className="font-medium text-primary hover:underline">
             {r.number}
           </Link>
-          {r.deliveryNoteNo && <div className="text-[11px] text-muted-foreground font-mono">DN {r.deliveryNoteNo}</div>}
+          {r.deliveryNoteNo && <div className="text-[11px] text-muted-foreground font-mono">{r.deliveryNoteNo}</div>}
         </div>
       ),
     },

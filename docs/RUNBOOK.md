@@ -252,7 +252,8 @@ it; when needed:
 - **Branch laptops** take code changes with `branch/update-branch.ps1`, after the cloud.
   Older laptops keep syncing; ingest tolerates fields they do not send yet.
 - **Document numbers:**
-  - Invoices and delivery notes: `INV-YYYY-NNNN` and `DN-YYYY-NNNN`.
+  - Invoices and delivery notes: `INV-YYYY-NNNN` and `DLV-YYYY-NNNN` (delivery notes were
+    `DN-YYYY-NNNN` until December 2026; DLV carries on the same count).
   - On a branch laptop: `INV-YYYY-<BRANCH>-NNNN`.
   - Goods receipts: `GRN-<BRANCH>-NNNN`.
   - Invoice pages are addressed by a short code: `/invoices/XR56LK`.

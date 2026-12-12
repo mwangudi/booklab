@@ -332,7 +332,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
    * Numbers issued before this scheme (INV-LUA-0001) are left as they are.
    */
   /** Next number in the series for the year of `at` (the invoice date), so an old invoice keyed in now is INV-2025-…. */
-  async function nextNumber(prefix: 'INV' | 'DN', branchId: number | null, at: Date = new Date()): Promise<string> {
+  async function nextNumber(prefix: 'INV' | 'DLV', branchId: number | null, at: Date = new Date()): Promise<string> {
     const year = kenyaYear(at);
     await assertLaptopNumbering(app.prisma);
     const code = SYNC_ROLE === 'branch' ? `${year}-${LAPTOP_DOC_CODE ?? (await branchCode(branchId))}` : year;
@@ -341,8 +341,15 @@ export async function invoiceRoutes(app: FastifyInstance) {
       const rows = await app.prisma.invoice.findMany({ where: { number: { startsWith: stem } }, select: { number: true } });
       return nextInSeries(prefix, code, [...rows.map((r) => r.number), ...(await cloudSeriesFloor(app.prisma, stem))]);
     }
-    const rows = await app.prisma.invoice.findMany({ where: { deliveryNoteNo: { startsWith: stem } }, select: { deliveryNoteNo: true } });
-    return nextInSeries(prefix, code, [...rows.map((r) => r.deliveryNoteNo), ...(await cloudSeriesFloor(app.prisma, stem))]);
+    // Delivery notes were DN-… until December 2026; DLV-… carries on the same count, so no
+    // number is given twice (DN-2026-0006, then DLV-2026-0007).
+    const oldStem = seriesStem('DN', code);
+    const rows = await app.prisma.invoice.findMany({
+      where: { OR: [{ deliveryNoteNo: { startsWith: stem } }, { deliveryNoteNo: { startsWith: oldStem } }] },
+      select: { deliveryNoteNo: true },
+    });
+    const issued = [...rows.map((r) => r.deliveryNoteNo), ...(await cloudSeriesFloor(app.prisma, stem)), ...(await cloudSeriesFloor(app.prisma, oldStem))];
+    return nextInSeries(prefix, code, issued.map((no) => (no?.startsWith(oldStem) ? stem + no.slice(oldStem.length) : no)));
   }
 
   const withItems = {
@@ -880,7 +887,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
 
     const updated = await withFreshNumber(async () => app.prisma.invoice.update({
       where: { id },
-      data: { status: 'ISSUED', deliveryNoteNo: inv.deliveryNoteNo ?? (await nextNumber('DN', inv.branchId, inv.issueDate)) },
+      data: { status: 'ISSUED', deliveryNoteNo: inv.deliveryNoteNo ?? (await nextNumber('DLV', inv.branchId, inv.issueDate)) },
       include: withItems,
     }));
     await queueInvoice(app.prisma, id);

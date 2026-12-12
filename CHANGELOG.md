@@ -3,6 +3,13 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-12 — Delivery notes numbered DLV
+
+- New delivery notes are numbered DLV-YYYY-NNNN (branch laptops DLV-YYYY-<BRANCH>-NNNN),
+  carrying on the count of the older DN numbers: after DN-2026-0006 comes DLV-2026-0007.
+  Delivery notes already numbered DN-… keep their numbers.
+- A draft invoice's delivery note shows "NO: DRAFT" instead of the invoice number.
+
 ## 2026-12-10 — Faster product loading and search
 
 - Products: the page now fetches one page of products at a time from the server. Search,
