@@ -107,6 +107,12 @@ export async function pullMaster(branch: PrismaClient, cloudBase: string, token:
     counts.permission = rows.length;
   }
 
+  // Units of measure arrive whole too. Older servers send none, and the list is never empty.
+  if (data.entities.unit?.length) {
+    await branch.$transaction([branch.unit.deleteMany({}), ...data.entities.unit.map((u) => branch.unit.create({ data: { name: u.name } }))]);
+    counts.unit = data.entities.unit.length;
+  }
+
   for (const c of data.entities.customer ?? []) {
     // The cloud's link code, unless a different local customer already holds it.
     const refHolder = isRef(c.ref) ? await branch.customer.findUnique({ where: { ref: c.ref }, select: { uuid: true } }) : null;

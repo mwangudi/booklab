@@ -190,6 +190,15 @@ model Book {
   @@index([deletedAt])
 }
 
+/// A unit of measure offered when picking one. Products and document lines hold the
+/// name itself, so this is only the list to choose from.
+model Unit {
+  id        Int      @id @default(autoincrement())
+  name      String   @unique @db.VarChar(40)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
 /// On-hand quantity of a book at a branch. Derived from movement events on sync.
 model Stock {
   id       Int      @id @default(autoincrement())

@@ -371,6 +371,8 @@ export async function bookRoutes(app: FastifyInstance) {
     let created = 0;
     let updated = 0;
     const errors: { row: number; error: string }[] = [];
+    // A sheet's "PACKET" is the listed "Packet"; a unit not on the list is kept as written.
+    const units = new Map((await app.prisma.unit.findMany({ select: { name: true } })).map((u) => [u.name.toLowerCase(), u.name]));
 
     // A new product with no SKU takes the next free code in the series its category already
     // uses (textbooks: BS-…), as the new-product form suggests; a category not seen yet takes
@@ -406,7 +408,7 @@ export async function bookRoutes(app: FastifyInstance) {
         const createData = {
           title: it.title.trim(),
           category: standardCategory(it.category),
-          unit: it.unit?.trim() || 'Piece',
+          unit: units.get(it.unit?.trim().toLowerCase() ?? '') ?? (it.unit?.trim() || 'Piece'),
           author: it.author?.trim() || null,
           isbn: it.isbn?.trim() || null,
           unitPrice: it.unitPrice ?? 0,

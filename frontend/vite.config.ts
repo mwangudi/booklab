@@ -51,6 +51,7 @@ export default defineConfig({
               (url.pathname.startsWith('/api/stock/branch/') ||
                 url.pathname.startsWith('/api/books') ||
                 url.pathname.startsWith('/api/branches') ||
+                url.pathname === '/api/units' ||
                 url.pathname.startsWith('/api/mpesa/config')),
             handler: 'NetworkFirst',
             options: {

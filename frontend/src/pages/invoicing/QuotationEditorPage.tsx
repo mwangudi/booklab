@@ -6,7 +6,7 @@ import { useApi } from '../../lib/useApi';
 import { useCan } from '../../lib/permissions';
 import { useAuth } from '../../lib/auth';
 import { money, num, today } from '../../lib/format';
-import { PRODUCT_UNITS } from '../../lib/categories';
+import { useUnits } from '../../lib/units';
 import { buildQuotation, canShareFiles, deliverPdf, quotationInput, type PdfOutcome } from '../../lib/documents';
 import { quotationPath } from '../../lib/quotationLink';
 import type { Book, Customer, Quotation, QuotationStatus, Stock } from '../../types';
@@ -57,6 +57,7 @@ interface Carried {
 
 /** A quotation made on its own: pick the customer and items, then download or send it. */
 export default function QuotationEditorPage() {
+  const units = useUnits();
   const { id } = useParams<{ id: string }>();
   const isEdit = !!id && id !== 'new';
   const navigate = useNavigate();
@@ -551,7 +552,7 @@ export default function QuotationEditorPage() {
                 </div>
                 <div className="col-span-4 lg:col-span-2">
                   <FormField label={i === 0 ? 'Unit' : ''}>
-                    <Select2 value={l.unit} onChange={(v) => setLine(i, { unit: v })} options={PRODUCT_UNITS.map((u) => ({ value: u, label: u }))} searchable={false} disabled={readOnly} ariaLabel={`Unit, line ${i + 1}`} />
+                    <Select2 value={l.unit} onChange={(v) => setLine(i, { unit: v })} options={units.options(l.unit)} searchable={false} disabled={readOnly} ariaLabel={`Unit, line ${i + 1}`} />
                   </FormField>
                 </div>
                 <div className="col-span-4 lg:col-span-1">

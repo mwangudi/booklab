@@ -18,6 +18,7 @@ import {
   Package,
   Printer,
   ReceiptText,
+  Ruler,
   RefreshCw,
   Image as ImageIcon,
   ShieldCheck,
@@ -70,6 +71,7 @@ const GROUPS: NavGroup[] = [
     icon: <Boxes className={ic} />,
     items: [
       { to: '/products', label: 'Products', icon: <BookOpen className={ic} /> },
+      { to: '/settings/units', label: 'Units of measure', icon: <Ruler className={ic} />, caps: ['product.create'] },
       { to: '/stock', label: 'Stock levels', icon: <Boxes className={ic} />, end: true },
       { to: '/stock/take', label: 'Stock take', icon: <ClipboardList className={ic} /> },
       { to: '/stock/movements', label: 'Stock history', icon: <History className={ic} />, roles: ['ADMIN', 'MANAGER'] },

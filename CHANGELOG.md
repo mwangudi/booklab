@@ -3,6 +3,16 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-15 — Units of measure
+
+- New page, Catalogue & Stock → Units of measure: add a unit (Tray, Pad, Gross…) and it is
+  offered on products, invoices, quotations and goods received. The product form has a + beside
+  "Sold in" for adding one on the spot. Anyone who can add products can add a unit.
+- Admins can rename a unit (its products change with it; documents already raised keep the old
+  name) and remove one no product uses. Piece is the standard unit and stays.
+- Branch laptops receive the list when they sync. Units are changed on the main website only.
+- Price list imports match a listed unit whatever its capitals (PACKET is Packet).
+
 ## 2026-12-12 — Delivery notes numbered DLV
 
 - New delivery notes are numbered DLV-YYYY-NNNN (branch laptops DLV-YYYY-<BRANCH>-NNNN),

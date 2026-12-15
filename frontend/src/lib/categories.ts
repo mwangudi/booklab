@@ -33,7 +33,7 @@ export const BOOK_CATEGORIES: ReadonlySet<string> = new Set([
   'Children',
 ]);
 
-/** Units a product can be sold in — reams of manilla, cartons of books, metres of material. */
+/** The units to start with. Staff add more on the Units of measure page; pickers use useUnits(). */
 export const PRODUCT_UNITS = [
   'Piece',
   'Dozen',

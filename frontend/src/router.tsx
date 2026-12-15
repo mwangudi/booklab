@@ -18,6 +18,7 @@ import PosPage from './pages/PosPage';
 import SalesPage from './pages/SalesPage';
 import ProductsPage from './pages/ProductsPage';
 import ProductUpsertPage from './pages/ProductUpsertPage';
+import UnitsPage from './pages/UnitsPage';
 import StockPage from './pages/StockPage';
 import StockIntakePage from './pages/StockIntakePage';
 import StockTakePage from './pages/StockTakePage';
@@ -96,6 +97,8 @@ export const router = createBrowserRouter([
           { path: 'products', element: <ProductsPage /> },
           { path: 'products/new', element: <CapabilityOnly any={['product.create']}><ProductUpsertPage /></CapabilityOnly> },
           { path: 'products/:id/edit', element: <CapabilityOnly any={['product.create']}><ProductUpsertPage /></CapabilityOnly> },
+
+          { path: 'settings/units', element: <CapabilityOnly any={['product.create']}><UnitsPage /></CapabilityOnly> },
 
           { path: 'stock', element: <StockPage /> },
           { path: 'stock/intake', element: <StockIntakePage /> },

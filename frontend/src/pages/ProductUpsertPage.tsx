@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Save } from 'lucide-react';
+import { ArrowLeft, Plus, Save } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useApi } from '../lib/useApi';
 import { useAuth } from '../lib/auth';
-import { BOOK_CATEGORIES, PRODUCT_CATEGORIES, PRODUCT_UNITS } from '../lib/categories';
+import { BOOK_CATEGORIES, PRODUCT_CATEGORIES } from '../lib/categories';
+import { useUnits } from '../lib/units';
 import { num } from '../lib/format';
 import type { Book } from '../types';
 import { Alert, Button, Card, FormField, Input, Loading, PageHeader, Select } from '../components/ui';
 import { Select2 } from '../components/Select2';
+import { UnitModal } from '../components/UnitModal';
 
 interface BranchStock {
   branchId: number;
@@ -84,6 +86,9 @@ export default function ProductUpsertPage() {
   // No single-book endpoint on the backend, so load the catalogue and pick one.
   const { data: books, loading } = useApi<Book[]>(isEdit ? '/api/books' : null);
   const existing = useMemo(() => books?.find((b) => String(b.id) === id) ?? null, [books, id]);
+
+  const units = useUnits();
+  const [addingUnit, setAddingUnit] = useState(false);
 
   const [form, setForm] = useState<FormState>(empty);
   // New products: suggest the next free code in a series. Typing a code of your own
@@ -312,12 +317,14 @@ export default function ProductUpsertPage() {
               </FormField>
             )}
             <FormField label="Sold in" hint="Pieces, dozens, reams, cartons, metres, litres…">
-              <Select2
-                value={form.unit}
-                onChange={(v) => set('unit', v)}
-                options={PRODUCT_UNITS.map((u) => ({ value: u, label: u }))}
-                searchable={false}
-              />
+              <div className="flex gap-2">
+                <div className="min-w-0 flex-1">
+                  <Select2 value={form.unit} onChange={(v) => set('unit', v)} options={units.options(form.unit)} ariaLabel="Sold in" />
+                </div>
+                <Button type="button" variant="outline" onClick={() => setAddingUnit(true)} aria-label="Add a unit" title="Add a unit">
+                  <Plus className="h-4 w-4" />
+                </Button>
+              </div>
             </FormField>
             <FormField label="VAT rate (%)" hint="Printed books are usually zero-rated; stationery is 16%.">
               <Input type="number" min="0" max="100" step="0.5" value={form.vatRate} onChange={(e) => set('vatRate', e.target.value)} className="font-mono" />
@@ -424,6 +431,16 @@ export default function ProductUpsertPage() {
           </div>
         </form>
       </Card>
+
+      <UnitModal
+        open={addingUnit}
+        onClose={() => setAddingUnit(false)}
+        onSaved={(name) => {
+          set('unit', name);
+          setAddingUnit(false);
+          units.refresh();
+        }}
+      />
     </div>
   );
 }

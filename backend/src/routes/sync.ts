@@ -183,7 +183,7 @@ export async function syncRoutes(app: FastifyInstance) {
     const serverTime = new Date().toISOString();
     const branchId = tokenBranchId(req);
 
-    const [branches, books, users, stock, customers, suppliers, permissions] = await Promise.all([
+    const [branches, books, users, stock, customers, suppliers, permissions, units] = await Promise.all([
       app.prisma.branch.findMany({ where, take, orderBy: { updatedAt: 'asc' } }),
       app.prisma.book.findMany({ where, take, orderBy: { updatedAt: 'asc' } }),
       app.prisma.user.findMany({ where, take, orderBy: { updatedAt: 'asc' }, include: { branch: { select: { uuid: true } } } }),
@@ -200,6 +200,8 @@ export async function syncRoutes(app: FastifyInstance) {
       // Permission exceptions for this branch's people, whole every time: the table is
       // tiny, and an expiry or a removal must reach the laptop as surely as a grant.
       app.prisma.userPermission.findMany({ where: branchId == null ? {} : { user: { branchId } }, include: { user: { select: { uuid: true } } } }),
+      // Units of measure, whole every time: a short list, and a removal must reach the laptop too.
+      app.prisma.unit.findMany({ orderBy: { id: 'asc' }, select: { name: true } }),
     ]);
 
     const complete = [branches, books, users, customers, suppliers].every((rows) => rows.length < take);
@@ -238,6 +240,7 @@ export async function syncRoutes(app: FastifyInstance) {
           createdAt: c.createdAt, updatedAt: c.updatedAt, deletedAt: c.deletedAt,
         })),
         permission: permissions.map((p) => ({ userUuid: p.user.uuid, capability: p.capability, allowed: p.allowed, expiresAt: p.expiresAt })),
+        unit: units,
         supplier: suppliers.map((s) => ({
           uuid: s.uuid, ref: s.ref, name: s.name, contactPerson: s.contactPerson, phone: s.phone, email: s.email,
           address: s.address, kraPin: s.kraPin, paymentTermsDays: s.paymentTermsDays, openingBalance: String(s.openingBalance),

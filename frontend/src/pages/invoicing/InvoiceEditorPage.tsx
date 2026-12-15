@@ -8,7 +8,7 @@ import { useCan } from '../../lib/permissions';
 import { useAuth } from '../../lib/auth';
 import { dateShort, money, num, today } from '../../lib/format';
 import { titleCase } from '../../lib/categories';
-import { PRODUCT_UNITS } from '../../lib/categories';
+import { useUnits } from '../../lib/units';
 import { printDeliveryNote, printInvoice } from '../../lib/documents';
 import type { Book, Customer, Invoice, Stock } from '../../types';
 import { BranchSelect, useBranches } from '../../components/BranchSelect';
@@ -45,6 +45,7 @@ const nextUid = () => ++lastUid;
 const blankLine = (): Line => ({ uid: nextUid(), delivered: 0, bookId: null, description: '', unit: 'Piece', quantity: '1', unitPrice: '0', vatRate: '16' });
 
 export default function InvoiceEditorPage() {
+  const units = useUnits();
   const { id } = useParams<{ id: string }>();
   const isEdit = !!id && id !== 'new';
   const navigate = useNavigate();
@@ -691,7 +692,7 @@ export default function InvoiceEditorPage() {
                       <Select2
                         value={l.unit}
                         onChange={(v) => setLine(i, { unit: v })}
-                        options={PRODUCT_UNITS.map((u) => ({ value: u, label: u }))}
+                        options={units.options(l.unit)}
                         searchable={false}
                         disabled={fixed}
                       />

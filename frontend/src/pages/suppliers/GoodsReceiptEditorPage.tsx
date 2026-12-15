@@ -4,7 +4,7 @@ import { ArrowLeft, CheckCircle2, Plus, Save, Search, Trash2 } from 'lucide-reac
 import { api, ApiError } from '../../lib/api';
 import { useApi } from '../../lib/useApi';
 import { money, num, today } from '../../lib/format';
-import { PRODUCT_UNITS } from '../../lib/categories';
+import { useUnits } from '../../lib/units';
 import type { Book, GoodsReceipt, Supplier } from '../../types';
 import { BranchSelect, useBranches } from '../../components/BranchSelect';
 import { Alert, Button, Card, FormField, Input, Loading, Modal, PageHeader, Pill, SectionTitle, Textarea } from '../../components/ui';
@@ -24,6 +24,7 @@ interface Line {
 const blankLine = (): Line => ({ bookId: '', description: '', unit: 'Piece', quantity: '1', unitCost: '0' });
 
 export default function GoodsReceiptEditorPage() {
+  const units = useUnits();
   const { id } = useParams<{ id: string }>();
   const isEdit = !!id && id !== 'new';
   const navigate = useNavigate();
@@ -329,7 +330,7 @@ export default function GoodsReceiptEditorPage() {
                   <Select2
                     value={l.unit}
                     onChange={(v) => setLine(i, { unit: v })}
-                    options={PRODUCT_UNITS.map((u) => ({ value: u, label: u }))}
+                    options={units.options(l.unit)}
                     searchable={false}
                     disabled={readOnly}
                   />
