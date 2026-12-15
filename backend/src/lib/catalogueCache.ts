@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Book, PrismaClient } from '@prisma/client';
 import { standardCategory } from './productCategories.js';
+import { packsByBook } from './packs.js';
 
 /**
  * The live catalogue (not archived), title order, categories in their standard
@@ -47,10 +48,10 @@ export async function liveCatalogue(prisma: PrismaClient): Promise<{ books: Book
   // Requests arriving together while it loads share one read.
   if (!loading || loading.key !== key) {
     const gen = generation;
-    const promise = prisma.book
-      .findMany({ where: { deletedAt: null }, orderBy: { title: 'asc' } })
-      .then((rows): Copy => {
-        const books = rows.map((b) => ({ ...b, category: standardCategory(b.category) }));
+    const promise = Promise.all([prisma.book.findMany({ where: { deletedAt: null }, orderBy: { title: 'asc' } }), packsByBook(prisma)])
+      .then(([rows, packs]): Copy => {
+        // Only products sold by the pack carry `packs`.
+        const books = rows.map((b) => ({ ...b, category: standardCategory(b.category), ...(packs.has(b.id) ? { packs: packs.get(b.id) } : {}) }));
         const etag = createHash('sha1').update(JSON.stringify(books)).digest('base64url');
         return { key, at: Date.now(), books, etag };
       });

@@ -11,6 +11,8 @@ import { PRINT_LOGO_BW_URL, loadPrintLogoBw } from './printLogo';
 export interface ReceiptItem {
   title: string;
   qty: number;
+  /** Set when sold by the pack, e.g. Dozen. */
+  unit?: string | null;
   unitPrice: number;
 }
 
@@ -63,7 +65,7 @@ function buildHtml(d: ReceiptData, logoSrc: string = PRINT_LOGO_BW_URL): string 
     .map(
       (it) =>
         `<div class="item"><div class="name">${esc(it.title)}</div>` +
-        `<div class="row"><span>${it.qty} x ${money(it.unitPrice)}</span><span>${money(it.qty * it.unitPrice)}</span></div></div>`,
+        `<div class="row"><span>${it.qty}${it.unit ? ` ${esc(it.unit)}` : ''} x ${money(it.unitPrice)}</span><span>${money(it.qty * it.unitPrice)}</span></div></div>`,
     )
     .join('');
 

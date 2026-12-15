@@ -91,6 +91,13 @@ export function MergeProductModal({
   const differences = useMemo(() => {
     if (!source || !into) return [];
     const out: string[] = [];
+    const unit = (b: Book) => b.unit || 'Piece';
+    if (unit(source) !== unit(into)) {
+      out.push(`Unit: this one is counted in ${unit(source)} and the one kept in ${unit(into)}. Quantities are added as they are, so 1 ${unit(source)} becomes 1 ${unit(into)}`);
+    }
+    if (source.packs?.length) {
+      out.push(`Packs: only the kept product's packs stay (this one had ${source.packs.map((p) => `${p.unit} of ${p.size}`).join(', ')}). Add them to the kept product if they are needed`);
+    }
     const price = (label: string, a: unknown, b: unknown) => {
       if (num(a as number) !== num(b as number)) out.push(`${label}: ${money(b as number)} stays (this one had ${money(a as number)})`);
     };

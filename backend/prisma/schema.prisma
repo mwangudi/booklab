@@ -186,8 +186,25 @@ model Book {
   quotationItems QuotationItem[]
   receiptItems GoodsReceiptItem[]
   requestItems CustomerRequestItem[]
+  packs        ProductPack[]
 
   @@index([deletedAt])
+}
+
+/// A pack a product is also sold and received in, besides its own unit: Dozen of 12, Box of 50.
+/// Stock is always counted in the product's own unit. A price left null is worked out from the
+/// product's price for one (see src/lib/packs.ts).
+model ProductPack {
+  id             Int      @id @default(autoincrement())
+  bookId         Int
+  unit           String   @db.VarChar(40)
+  size           Int
+  price          Decimal? @db.Decimal(10, 2)
+  priceWholesale Decimal? @db.Decimal(10, 2)
+  priceSchool    Decimal? @db.Decimal(10, 2)
+  book           Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  @@unique([bookId, unit])
 }
 
 /// A unit of measure offered when picking one. Products and document lines hold the
@@ -259,6 +276,11 @@ model SaleItem {
   unitPrice Decimal   @db.Decimal(10, 2)
   // Cost snapshot at sale time so P&L COGS is accurate historically.
   costPrice Decimal   @default(0) @db.Decimal(10, 2)
+  /// Sold by the pack: `quantity` and `unitPrice` still count pieces, and the line's money is
+  /// packPrice x (quantity / packSize). unitPrice is then only the rounded price for one.
+  packUnit  String?   @db.VarChar(40)
+  packSize  Int       @default(1)
+  packPrice Decimal?  @db.Decimal(12, 2)
   uuid      String    @unique @default(uuid())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
@@ -618,6 +640,8 @@ model InvoiceItem {
   bookId      Int?
   description String
   unit        String  @default("Piece")
+  /// How many of the product's own unit one of `unit` is. `quantity` counts in `unit`; stock moves quantity x packSize.
+  packSize    Int     @default(1)
   quantity    Decimal @default(0) @db.Decimal(12, 2)
   unitPrice   Decimal @default(0) @db.Decimal(12, 2)
   vatRate     Decimal @default(16) @db.Decimal(5, 2)
@@ -681,6 +705,8 @@ model QuotationItem {
   bookId      Int?
   description String
   unit        String    @default("Piece")
+  /// How many of the product's own unit one of `unit` is. `quantity` counts in `unit`; stock moves quantity x packSize.
+  packSize    Int     @default(1)
   quantity    Decimal   @default(0) @db.Decimal(12, 2)
   unitPrice   Decimal   @default(0) @db.Decimal(12, 2)
   vatRate     Decimal   @default(16) @db.Decimal(5, 2)
@@ -784,6 +810,8 @@ model GoodsReceiptItem {
   bookId      Int
   description String
   unit        String       @default("Piece")
+  /// How many of the product's own unit one of `unit` is. `quantity` counts in `unit`; stock moves quantity x packSize.
+  packSize    Int     @default(1)
   quantity    Int          @default(0)
   unitCost    Decimal      @default(0) @db.Decimal(12, 2)
   total       Decimal      @default(0) @db.Decimal(12, 2)

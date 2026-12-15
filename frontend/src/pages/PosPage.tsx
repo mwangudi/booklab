@@ -19,20 +19,34 @@ import { Alert, Button, Card, EmptyState, FormField, Input, Modal, Pill } from '
 import { Select2 } from '../components/Select2';
 import { cn } from '../lib/utils';
 import { makeMatcher, matchesAny } from '../lib/search';
+import { packOf, unitPriceOf } from '../lib/packs';
 
 /** Products drawn at a time in the till's list. */
 const SHOW_STEP = 60;
 
 interface CartLine {
+  /** The product and what it is sold by: a dozen and loose pieces of it are two lines. */
+  key: string;
   bookId: number;
+  /** The pack it is sold by, or null for the product's own unit. */
+  unit: string | null;
+  /** Pieces in one of what is sold: 1, or the pack's size. */
+  size: number;
   title: string;
   sku: string;
   unitPrice: number;
   /** Admin-set price for the selected tier; the cashier may charge more but never less. */
   minPrice: number;
+  /** How many of the unit: 2 dozen is 2. */
   quantity: number;
+  /** Pieces of the product on the shelf, for all its lines together. */
   available: number;
 }
+const lineKey = (bookId: number, unit: string | null) => `${bookId}:${unit ?? ''}`;
+const piecesOf = (lines: CartLine[], bookId: number, exceptKey?: string) =>
+  lines.reduce((n, l) => (l.bookId === bookId && l.key !== exceptKey ? n + l.quantity * l.size : n), 0);
+/** The most of a line's unit its shelf allows, after the product's other lines. */
+const maxQty = (lines: CartLine[], l: CartLine) => Math.max(0, Math.floor((l.available - piecesOf(lines, l.bookId, l.key)) / l.size));
 
 /** A sale reopened from the Sales page to be corrected: its basket comes back into the till. */
 export interface ReopenedSale {
@@ -43,7 +57,7 @@ export interface ReopenedSale {
   mpesaRef: string | null;
   discount: number;
   discountReason: string | null;
-  items: Array<{ bookId: number; title: string; sku: string; quantity: number; unitPrice: number }>;
+  items: Array<{ bookId: number; title: string; sku: string; quantity: number; unitPrice: number; pack?: { unit: string; size: number; price: number } }>;
 }
 
 /**
@@ -76,15 +90,6 @@ interface MpesaState {
   checkoutRequestId?: string;
   mock?: boolean;
 }
-
-/** Effective unit price for a stock row given the selected customer tier. */
-const tierPrice = (row: Stock, tier: PriceTier): number => {
-  const retail = num(row.price ?? row.book.unitPrice);
-  // The branch's own tier price first, as the server checks it, then the catalogue's.
-  if (tier === 'WHOLESALE') return num(row.priceWholesale ?? row.book.priceWholesale ?? retail);
-  if (tier === 'SCHOOL') return num(row.priceSchool ?? row.book.priceSchool ?? retail);
-  return retail;
-};
 
 const TIER_OPTIONS: Array<{ value: PriceTier; label: string }> = [
   { value: 'RETAIL', label: 'Retail' },
@@ -216,18 +221,27 @@ export default function PosPage() {
     navigate(location.pathname, { replace: true, state: null });
     const lines: CartLine[] = r.items.map((it) => {
       const row = stock.find((s) => s.bookId === it.bookId);
-      const floor = row ? tierPrice(row, r.priceTier) : it.unitPrice;
+      // Back by the pack it was sold by, unless the product is no longer sold that way: then in pieces.
+      const pack = it.pack && packOf(row?.book, it.pack.unit)?.size === it.pack.size ? it.pack : null;
+      const was = pack ? pack.price : it.unitPrice;
+      const floor = row ? unitPriceOf(row, r.priceTier, pack?.unit ?? null) : was;
+      const size = pack?.size ?? 1;
+      const sold = r.items.reduce((n, x) => (x.bookId === it.bookId ? n + x.quantity : n), 0);
       return {
+        key: lineKey(it.bookId, pack?.unit ?? null),
         bookId: it.bookId,
+        unit: pack?.unit ?? null,
+        size,
         title: row?.book.title ?? it.title,
         sku: row?.book.sku ?? it.sku,
-        unitPrice: Math.max(it.unitPrice, floor),
+        unitPrice: Math.max(was, floor),
         minPrice: floor,
-        quantity: it.quantity,
-        available: Math.max(row?.quantity ?? 0, it.quantity),
+        quantity: it.quantity / size,
+        available: Math.max(row?.quantity ?? 0, sold),
       };
     });
-    setCart(lines);
+    // Two lines of one product in the same unit (an old sale) must still be told apart.
+    setCart(lines.map((l, i) => (lines.findIndex((x) => x.key === l.key) === i ? l : { ...l, key: `${l.key}#${i}` })));
     setTier(r.priceTier);
     setMethod(r.paymentMethod);
     setMpesaCode(r.paymentMethod === 'MPESA' ? (r.mpesaRef ?? '') : '');
@@ -282,40 +296,61 @@ export default function PosPage() {
     setDiscountReason('');
   };
 
-  const inCart = (bookId: number) => cart.find((l) => l.bookId === bookId)?.quantity ?? 0;
+  const inCart = (bookId: number) => piecesOf(cart, bookId);
 
   const addToCart = (row: Stock) => {
     setDone(null);
+    // A tap adds one of the product's own unit; the cart line offers its packs.
+    const key = lineKey(row.bookId, null);
     setCart((prev) => {
-      const existing = prev.find((l) => l.bookId === row.bookId);
-      if (existing) {
-        if (existing.quantity >= row.quantity) return prev;
-        return prev.map((l) => (l.bookId === row.bookId ? { ...l, quantity: l.quantity + 1 } : l));
-      }
-      if (row.quantity <= 0) return prev;
+      if (piecesOf(prev, row.bookId) >= row.quantity) return prev;
+      if (prev.some((l) => l.key === key)) return prev.map((l) => (l.key === key ? { ...l, quantity: l.quantity + 1 } : l));
+      const price = unitPriceOf(row, tier, null);
       return [
         ...prev,
-        { bookId: row.bookId, title: row.book.title, sku: row.book.sku, unitPrice: tierPrice(row, tier), minPrice: tierPrice(row, tier), quantity: 1, available: row.quantity },
+        { key, bookId: row.bookId, unit: null, size: 1, title: row.book.title, sku: row.book.sku, unitPrice: price, minPrice: price, quantity: 1, available: row.quantity },
       ];
     });
   };
 
-  const setQty = (bookId: number, qty: number) =>
+  /**
+   * Sell a line by another unit: the same goods where they divide evenly (24 Piece is 2 Dozen,
+   * 1 Dozen is 12 Piece), else the whole packs in them and at least one. The price becomes that
+   * unit's. If the cart already has that unit, the two join.
+   */
+  const changeUnit = (l: CartLine, unit: string | null) => {
+    const row = (stock ?? []).find((s) => s.bookId === l.bookId);
+    if (!row || unit === l.unit) return;
+    const price = unitPriceOf(row, tier, unit);
+    setError(null);
+    setCart((prev) => {
+      const next: CartLine = { ...l, key: lineKey(l.bookId, unit), unit, size: packOf(row.book, unit)?.size ?? 1, unitPrice: price, minPrice: price };
+      const other = prev.find((x) => x.key === next.key);
+      const rest = prev.filter((x) => x.key !== next.key || x.key === l.key);
+      const others = rest.filter((x) => x.key !== l.key);
+      const converted = Math.max(1, Math.floor((l.quantity * l.size) / next.size));
+      const quantity = Math.min(converted + (other?.quantity ?? 0), maxQty(others, next));
+      if (quantity < 1) return prev;
+      return rest.map((x) => (x.key === l.key ? { ...next, quantity, ...(other ? { unitPrice: other.unitPrice } : {}) } : x));
+    });
+  };
+
+  const setQty = (key: string, qty: number) =>
     setCart((prev) =>
       prev.flatMap((l) => {
-        if (l.bookId !== bookId) return [l];
-        const clamped = Math.max(0, Math.min(qty, l.available));
+        if (l.key !== key) return [l];
+        const clamped = Math.max(0, Math.min(Math.floor(qty), maxQty(prev, l)));
         return clamped === 0 ? [] : [{ ...l, quantity: clamped }];
       }),
     );
 
   // Prices may be raised at the till but never dropped below the configured price.
-  const setPrice = (bookId: number, price: number) =>
+  const setPrice = (key: string, price: number) =>
     setCart((prev) =>
       prev.map((l) => {
-        if (l.bookId !== bookId) return l;
+        if (l.key !== key) return l;
         if (price < l.minPrice) {
-          setError(`${l.title} cannot be sold below ${money(l.minPrice)}.`);
+          setError(`${l.title} cannot be sold below ${money(l.minPrice)}${l.unit ? ` per ${l.unit}` : ''}.`);
           return { ...l, unitPrice: l.minPrice };
         }
         setError(null);
@@ -323,7 +358,7 @@ export default function PosPage() {
       }),
     );
 
-  const removeLine = (bookId: number) => setCart((prev) => prev.filter((l) => l.bookId !== bookId));
+  const removeLine = (key: string) => setCart((prev) => prev.filter((l) => l.key !== key));
 
   // Switching customer tier re-prices every line from the current stock data.
   const changeTier = (t: PriceTier) => {
@@ -331,7 +366,8 @@ export default function PosPage() {
     setCart((prev) =>
       prev.map((l) => {
         const row = (stock ?? []).find((s) => s.bookId === l.bookId);
-        return row ? { ...l, unitPrice: tierPrice(row, t), minPrice: tierPrice(row, t) } : l;
+        const price = row ? unitPriceOf(row, t, l.unit) : 0;
+        return row ? { ...l, unitPrice: price, minPrice: price } : l;
       }),
     );
   };
@@ -359,7 +395,7 @@ export default function PosPage() {
     setSubmitting(true);
     setError(null);
     // Snapshot the cart before it is cleared, so the receipt reflects the sale.
-    const lines = cart.map((l) => ({ title: l.title, qty: l.quantity, unitPrice: l.unitPrice }));
+    const lines = cart.map((l) => ({ title: l.title, qty: l.quantity, unit: l.unit, unitPrice: l.unitPrice }));
     const paidCash = method === 'CASH' && cashGiven ? num(cashGiven) : undefined;
     const totalNow = total;
     // The till decides the id, so a sale sent twice on a flaky line is only
@@ -373,7 +409,13 @@ export default function PosPage() {
       discount: discountAmount,
       discountReason: discountAmount > 0 ? discountReason.trim() || undefined : undefined,
       mpesaRef: method === 'MPESA' ? mpesaRef ?? undefined : undefined,
-      items: cart.map((l) => ({ bookId: l.bookId, quantity: l.quantity, unitPrice: l.unitPrice })),
+      // The quantity sent is always pieces, what stock is counted in; `pack` says how they were sold.
+      items: cart.map((l) => ({
+        bookId: l.bookId,
+        quantity: l.quantity * l.size,
+        unitPrice: l.unitPrice / l.size,
+        ...(l.unit ? { pack: { unit: l.unit, size: l.size, price: l.unitPrice } } : {}),
+      })),
       correctionOf: correcting ?? undefined,
     };
 
@@ -649,7 +691,12 @@ export default function PosPage() {
                       {soldOut ? 'Out of stock' : `${fmt(remaining)} in stock`}
                     </span>
                   );
-                  const price = <span className="text-sm font-semibold font-mono text-foreground whitespace-nowrap">{money(tierPrice(row, tier))}</span>;
+                  const price = <span className="text-sm font-semibold font-mono text-foreground whitespace-nowrap">{money(unitPriceOf(row, tier, null))}</span>;
+                  const packs = row.book.packs?.length ? (
+                    <div className="mt-0.5 text-[11px] text-muted-foreground">
+                      {row.book.packs.map((p) => `${p.unit} of ${p.size}: ${money(unitPriceOf(row, tier, p.unit))}`).join(' · ')}
+                    </div>
+                  ) : null;
                   return (
                     <button
                       key={row.bookId}
@@ -670,6 +717,7 @@ export default function PosPage() {
                             <span className="text-[11px] text-muted-foreground font-mono">{row.book.sku}</span>
                             {tag}
                           </div>
+                          {packs}
                           {/* Pinned to the bottom so prices line up across a row whatever the name's length. */}
                           <div className="mt-auto pt-2 flex items-center justify-between gap-2">
                             {price}
@@ -684,6 +732,7 @@ export default function PosPage() {
                               <span className="text-[11px] text-muted-foreground font-mono">{row.book.sku}</span>
                               {tag}
                             </div>
+                            {packs}
                           </div>
                           <div className="shrink-0 flex flex-col items-end gap-0.5">
                             {price}
@@ -760,28 +809,56 @@ export default function PosPage() {
               <p className="text-sm text-muted-foreground py-8 text-center">No items yet. Tap a product to add it.</p>
             ) : (
               <div className="space-y-2 max-h-[34vh] overflow-y-auto pr-1">
-                {cart.map((l) => (
-                  <div key={l.bookId} className="rounded-lg border border-border p-2.5">
+                {cart.map((l) => {
+                  const book = (stock ?? []).find((s) => s.bookId === l.bookId)?.book;
+                  const base = book?.unit || 'Piece';
+                  return (
+                  <div key={l.key} className="rounded-lg border border-border p-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="text-sm font-medium text-foreground truncate">{l.title}</div>
                         <div className="text-[11px] text-muted-foreground font-mono">{l.sku}</div>
                       </div>
-                      <button onClick={() => removeLine(l.bookId)} aria-label="Remove line" title="Remove line" className="text-muted-foreground hover:text-[#9b2626]">
+                      <button onClick={() => removeLine(l.key)} aria-label="Remove line" title="Remove line" className="text-muted-foreground hover:text-[#9b2626]">
                         <Trash2 className="h-4 w-4" />
                       </button>
                     </div>
+                    {!!book?.packs?.length && (
+                      <div className="mt-2 flex flex-wrap gap-1" role="group" aria-label={`Sell ${l.title} by`}>
+                        {[{ unit: null as string | null, size: 1 }, ...book.packs].map((u) => {
+                          const on = l.unit === u.unit;
+                          // The shelf must hold one whole pack besides the product's other lines.
+                          const fits = l.available - piecesOf(cart, l.bookId, l.key) >= u.size;
+                          return (
+                            <button
+                              key={u.unit ?? ''}
+                              type="button"
+                              onClick={() => changeUnit(l, u.unit)}
+                              disabled={!on && !fits}
+                              aria-pressed={on}
+                              title={!on && !fits ? `Fewer than ${u.size} left` : undefined}
+                              className={cn(
+                                'rounded-md border px-2 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed',
+                                on ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-foreground hover:border-primary',
+                              )}
+                            >
+                              {u.unit ? `${u.unit} (${u.size})` : base}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                     <div className="mt-2 flex items-center justify-between gap-2">
                       <div className="inline-flex items-center rounded-lg border border-border">
-                        <button className="p-1.5 hover:bg-muted" onClick={() => setQty(l.bookId, l.quantity - 1)}>
+                        <button className="p-1.5 hover:bg-muted" onClick={() => setQty(l.key, l.quantity - 1)}>
                           <Minus className="h-3.5 w-3.5" />
                         </button>
                         <input
                           value={l.quantity}
-                          onChange={(e) => setQty(l.bookId, Number(e.target.value) || 0)}
+                          onChange={(e) => setQty(l.key, Number(e.target.value) || 0)}
                           className="w-10 text-center text-sm bg-transparent outline-none"
                         />
-                        <button className="p-1.5 hover:bg-muted disabled:opacity-40" disabled={l.quantity >= l.available} onClick={() => setQty(l.bookId, l.quantity + 1)}>
+                        <button className="p-1.5 hover:bg-muted disabled:opacity-40" disabled={l.quantity >= maxQty(cart, l)} onClick={() => setQty(l.key, l.quantity + 1)}>
                           <Plus className="h-3.5 w-3.5" />
                         </button>
                       </div>
@@ -789,7 +866,7 @@ export default function PosPage() {
                         <span>@</span>
                         <input
                           value={l.unitPrice}
-                          onChange={(e) => setPrice(l.bookId, Number(e.target.value) || 0)}
+                          onChange={(e) => setPrice(l.key, Number(e.target.value) || 0)}
                           title={`Minimum ${money(l.minPrice)}`}
                           className={cn(
                             'w-20 text-right rounded-md border bg-background px-1.5 py-1 text-sm font-mono outline-none focus:border-primary',
@@ -801,9 +878,13 @@ export default function PosPage() {
                     {l.unitPrice > l.minPrice && (
                       <div className="mt-1 text-right text-[11px] text-muted-foreground">Set price {money(l.minPrice)}</div>
                     )}
-                    <div className="mt-1.5 text-right text-sm font-semibold font-mono text-foreground">{money(l.quantity * l.unitPrice)}</div>
+                    <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                      <span className="text-[11px] text-muted-foreground">{l.unit ? `${fmt(l.quantity)} ${l.unit} = ${fmt(l.quantity * l.size)} ${base}` : ''}</span>
+                      <span className="text-sm font-semibold font-mono text-foreground">{money(l.quantity * l.unitPrice)}</span>
+                    </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
@@ -966,7 +1047,7 @@ export default function PosPage() {
           )}
           <div className="flex justify-between">
             <span className="text-muted-foreground">Items</span>
-            <span>{cart.reduce((n, l) => n + l.quantity, 0)} ({cart.length} product{cart.length === 1 ? '' : 's'})</span>
+            <span>{cart.reduce((n, l) => n + l.quantity * l.size, 0)} ({cart.length} line{cart.length === 1 ? '' : 's'})</span>
           </div>
           <div className="flex justify-between">
             <span className="text-muted-foreground">Payment</span>

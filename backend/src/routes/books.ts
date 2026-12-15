@@ -9,6 +9,16 @@ import { standardCategory } from '../lib/productCategories.js';
 import { invalidateCatalogue, liveCatalogue } from '../lib/catalogueCache.js';
 import { catalogueSummary, duplicatesOf, productPage, type Shelf } from '../lib/productPage.js';
 import { SYNC_ROLE } from '../lib/outbox.js';
+import { PACK_FIELDS, sameUnit } from '../lib/packs.js';
+
+const packAmount = z.number().positive().max(10_000_000).nullable().default(null);
+const packSchema = z.object({
+  unit: z.string().trim().min(1, 'Choose the unit of each pack.').max(40),
+  size: z.number().int('A pack holds a whole number.').min(2, 'A pack holds 2 or more.').max(10_000, 'A pack holds at most 10,000.'),
+  price: packAmount,
+  priceWholesale: packAmount,
+  priceSchool: packAmount,
+});
 
 const bookSchema = z.object({
   title: z.string().min(1),
@@ -21,11 +31,30 @@ const bookSchema = z.object({
   priceWholesale: z.number().nonnegative().nullable().optional(),
   priceSchool: z.number().nonnegative().nullable().optional(),
   costPrice: z.number().nonnegative(),
+  /** The packs it is also sold in; sent whole, and left alone when absent. */
+  packs: z.array(packSchema).max(10).optional(),
 });
 const bookUpdateSchema = bookSchema.partial();
 
 /** Catalogue prices apply to every branch. A manager sets their own branch's on the stock page. */
 const CATALOGUE_PRICES = ['unitPrice', 'priceWholesale', 'priceSchool', 'costPrice'] as const;
+
+type PackInput = z.infer<typeof packSchema>;
+/** Why these packs cannot go on a product sold in `unit`, or null. */
+function packProblem(unit: string, packs: PackInput[]): string | null {
+  for (const [i, p] of packs.entries()) {
+    if (sameUnit(p.unit, unit)) return `This product is already counted in ${unit}, so ${p.unit} cannot also be a pack of it.`;
+    if (packs.findIndex((q) => sameUnit(q.unit, p.unit)) !== i) return `${p.unit} is listed twice. Keep one.`;
+  }
+  return null;
+}
+/** Packs in one spelling, to tell whether a save changes any. */
+const packKey = (packs: Array<Record<keyof PackInput, unknown>>) =>
+  JSON.stringify(
+    packs
+      .map((p) => [p.unit, Number(p.size), ...[p.price, p.priceWholesale, p.priceSchool].map((v) => (v == null ? null : Number(v)))])
+      .sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+  );
 
 const importItemSchema = z.object({
   title: z.string().min(1),
@@ -149,14 +178,20 @@ export async function bookRoutes(app: FastifyInstance) {
   });
 
   app.post('/', { preHandler: requireCapability('product.create') }, async (req, reply) => {
-    const body = bookSchema.parse(req.body);
+    const { packs, ...body } = bookSchema.parse(req.body);
+    if (packs?.length) {
+      if (SYNC_ROLE === 'branch') return reply.code(409).send({ error: 'Set packs on the main website, not on a branch laptop.' });
+      const problem = packProblem(body.unit, packs);
+      if (problem) return reply.code(400).send({ error: problem });
+    }
     try {
-      const created = await app.prisma.book.create({ data: body });
+      const created = await app.prisma.book.create({ data: { ...body, ...(packs?.length ? { packs: { create: packs } } : {}) } });
+      if (packs?.length) invalidateCatalogue();
       await auditRequest(app.prisma, req, {
         entity: 'book',
         entityId: created.id,
         action: 'CREATE',
-        details: { sku: created.sku, title: created.title },
+        details: { sku: created.sku, title: created.title, ...(packs?.length ? { packs } : {}) },
       });
       reply.code(201).send(created);
     } catch (e) {
@@ -168,9 +203,20 @@ export async function bookRoutes(app: FastifyInstance) {
   app.patch('/:id', { preHandler: requireCapability('product.create') }, async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     if (!Number.isInteger(id)) return reply.code(400).send({ error: 'Invalid book id' });
-    const body = bookUpdateSchema.parse(req.body);
+    const { packs: sentPacks, ...body } = bookUpdateSchema.parse(req.body);
     const before = await app.prisma.book.findUnique({ where: { id } });
     if (!before) return reply.code(404).send({ error: 'Book not found' });
+    const oldPacks = await app.prisma.productPack.findMany({ where: { bookId: id }, select: PACK_FIELDS });
+    const packs = sentPacks && packKey(sentPacks) !== packKey(oldPacks) ? sentPacks : undefined;
+    if (packs) {
+      // Like catalogue prices, a pack applies to every branch; a laptop's copy comes from the main site.
+      if (SYNC_ROLE === 'branch') return reply.code(409).send({ error: 'Set packs on the main website, not on a branch laptop.' });
+      if (!isAdmin(req)) return reply.code(403).send({ error: 'Packs and their prices apply to every branch, so only an admin can change them.' });
+    }
+    if (packs || body.unit !== undefined) {
+      const problem = packProblem(body.unit ?? before.unit, packs ?? oldPacks.map((p) => ({ ...p, price: null, priceWholesale: null, priceSchool: null })));
+      if (problem) return reply.code(400).send({ error: problem });
+    }
     // The product form sends every field, so refuse only a price that actually changes.
     if (!isAdmin(req)) {
       const changed = CATALOGUE_PRICES.filter((k) => {
@@ -184,12 +230,16 @@ export async function bookRoutes(app: FastifyInstance) {
       }
     }
     try {
-      const updated = await app.prisma.book.update({ where: { id }, data: body });
+      const updated = await app.prisma.book.update({
+        where: { id },
+        data: { ...body, ...(packs ? { updatedAt: new Date(), packs: { deleteMany: {}, create: packs } } : {}) },
+      });
+      if (packs) invalidateCatalogue();
       await auditRequest(app.prisma, req, {
         entity: 'book',
         entityId: id,
         action: 'UPDATE',
-        details: { sku: before.sku, changes: diff(before as unknown as Record<string, unknown>, body as Record<string, unknown>) },
+        details: { sku: before.sku, changes: diff(before as unknown as Record<string, unknown>, body as Record<string, unknown>), ...(packs ? { packs: { from: oldPacks, to: packs } } : {}) },
       });
       return updated;
     } catch (e) {

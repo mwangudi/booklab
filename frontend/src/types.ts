@@ -15,6 +15,15 @@ export interface Branch {
   uuid?: string;
 }
 
+/** A pack a product is also sold in, besides its own unit. A price left null is worked out (lib/packs.ts). */
+export interface Pack {
+  unit: string;
+  size: number;
+  price: Money | null;
+  priceWholesale: Money | null;
+  priceSchool: Money | null;
+}
+
 export interface Book {
   id: number;
   title: string;
@@ -30,6 +39,8 @@ export interface Book {
   priceWholesale: Money | null;
   priceSchool: Money | null;
   costPrice: Money;
+  /** Present only on products also sold by the pack. */
+  packs?: Pack[];
   /** Set when the product has been archived (soft-deleted). */
   deletedAt?: string | null;
   /** Set when this product was merged into another as a duplicate (it is then archived). */
@@ -176,6 +187,8 @@ export interface InvoiceItem {
   bookId: number | null;
   description: string;
   unit: string;
+  /** How many of the product's own unit one of `unit` is. */
+  packSize?: number;
   quantity: Money;
   unitPrice: Money;
   vatRate: Money;
@@ -308,6 +321,8 @@ export interface GoodsReceiptItem {
   bookId: number;
   description: string;
   unit: string;
+  /** How many of the product's own unit one of `unit` is. */
+  packSize?: number;
   quantity: number;
   unitCost: Money;
   total: Money;
@@ -422,6 +437,10 @@ export interface SaleItem {
   quantity: number;
   unitPrice: Money;
   costPrice: Money;
+  /** Sold by the pack: quantity still counts pieces (see soldAs in lib/packs.ts). */
+  packUnit?: string | null;
+  packSize?: number;
+  packPrice?: Money | null;
   book?: Book;
 }
 

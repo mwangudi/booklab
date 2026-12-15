@@ -8,6 +8,7 @@ import { SYNC_ROLE, recordMovement, queueGoodsReceipt, queueSupplierPayment } fr
 import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries, seriesStem } from '../lib/docNumber.js';
 import { mergedProductProblem } from '../lib/mergedProducts.js';
 import { invalidateCatalogue } from '../lib/catalogueCache.js';
+import { withPackSizes } from '../lib/packs.js';
 
 const supplierSchema = z.object({
   name: z.string().min(1).max(160),
@@ -27,6 +28,8 @@ const receiptItemSchema = z.object({
   bookId: z.number().int(),
   description: z.string().max(190).optional(),
   unit: z.string().max(40).optional(),
+  /** How many of the product's own unit one of `unit` is, as the page showed it (see withPackSizes). */
+  packSize: z.number().int().min(1).max(10_000).optional(),
   quantity: z.number().int().positive(),
   unitCost: z.number().nonnegative(),
 });
@@ -180,10 +183,12 @@ export async function goodsReceiptRoutes(app: FastifyInstance) {
     });
     const bookById = new Map(books.map((b) => [b.id, b]));
 
-    const lines = body.items.map((it, i) => ({
+    const items = await withPackSizes(app.prisma, body.items.map((it) => ({ ...it, unit: it.unit || bookById.get(it.bookId)?.unit || 'Piece' })));
+    const lines = items.map((it, i) => ({
       bookId: it.bookId,
       description: it.description || bookById.get(it.bookId)?.title || `Item ${it.bookId}`,
-      unit: it.unit || bookById.get(it.bookId)?.unit || 'Piece',
+      unit: it.unit,
+      packSize: it.packSize,
       quantity: it.quantity,
       unitCost: it.unitCost,
       total: round2(it.quantity * it.unitCost),
@@ -218,7 +223,7 @@ export async function goodsReceiptRoutes(app: FastifyInstance) {
     const id = await idFromParam((req.params as { id: string }).id, (ref) => app.prisma.goodsReceipt.findUnique({ where: { ref }, select: { id: true } }));
     if (id == null) return reply.code(404).send({ error: 'Goods receipt not found' });
     const body = receiptSchema.partial().parse(req.body);
-    const before = await app.prisma.goodsReceipt.findUnique({ where: { id } });
+    const before = await app.prisma.goodsReceipt.findUnique({ where: { id }, include: { items: true } });
     if (!before || before.deletedAt) return reply.code(404).send({ error: 'Goods receipt not found' });
     if (!ownsBranchRecord(req, before.branchId)) return reply.code(404).send({ error: 'Goods receipt not found' });
     if (before.status === 'POSTED') return reply.code(409).send({ error: 'A posted goods receipt can no longer be edited.' });
@@ -232,11 +237,13 @@ export async function goodsReceiptRoutes(app: FastifyInstance) {
         select: { id: true, title: true, unit: true },
       });
       const bookById = new Map(books.map((b) => [b.id, b]));
-      const lines = body.items.map((it, i) => ({
+      const items = await withPackSizes(app.prisma, body.items.map((it) => ({ ...it, unit: it.unit || bookById.get(it.bookId)?.unit || 'Piece' })), before.items);
+      const lines = items.map((it, i) => ({
         receiptId: id,
         bookId: it.bookId,
         description: it.description || bookById.get(it.bookId)?.title || `Item ${it.bookId}`,
-        unit: it.unit || bookById.get(it.bookId)?.unit || 'Piece',
+        unit: it.unit,
+        packSize: it.packSize,
         quantity: it.quantity,
         unitCost: it.unitCost,
         total: round2(it.quantity * it.unitCost),
@@ -291,23 +298,26 @@ export async function goodsReceiptRoutes(app: FastifyInstance) {
         // What this branch paid becomes its own cost, which is what its sales use for
         // COGS. Setting only the catalogue cost left a branch with its own cost on
         // the old figure.
-        const branchCost = updateCost && n(it.unitCost) > 0 ? { costPrice: it.unitCost } : {};
+        // Received by the pack (5 boxes of 50): stock and cost are kept per piece.
+        const pieces = it.quantity * it.packSize;
+        const pieceCost = round2(n(it.unitCost) / it.packSize);
+        const branchCost = updateCost && pieceCost > 0 ? { costPrice: pieceCost } : {};
         await tx.stock.upsert({
           where: { branchId_bookId: { branchId: grn.branchId, bookId: it.bookId } },
-          create: { branchId: grn.branchId, bookId: it.bookId, quantity: it.quantity, ...branchCost },
-          update: { quantity: { increment: it.quantity }, ...branchCost },
+          create: { branchId: grn.branchId, bookId: it.bookId, quantity: pieces, ...branchCost },
+          update: { quantity: { increment: pieces }, ...branchCost },
         });
         await recordMovement(tx, {
           branchId: grn.branchId,
           bookId: it.bookId,
-          delta: it.quantity,
+          delta: pieces,
           type: 'INTAKE',
           note: `${grn.number}${grn.deliveryNoteNo ? ` · DN ${grn.deliveryNoteNo}` : ''} · ${grn.supplier.name}`,
           userId: req.user.id,
         });
         // The catalogue cost is shared by every branch, so only an admin's receipt moves it.
-        if (updateCost && n(it.unitCost) > 0 && isAdmin(req)) {
-          await tx.book.update({ where: { id: it.bookId }, data: { costPrice: it.unitCost } });
+        if (updateCost && pieceCost > 0 && isAdmin(req)) {
+          await tx.book.update({ where: { id: it.bookId }, data: { costPrice: pieceCost } });
         }
       }
       const done = await tx.goodsReceipt.update({
@@ -327,7 +337,7 @@ export async function goodsReceiptRoutes(app: FastifyInstance) {
       details: {
         number: grn.number,
         supplier: grn.supplier.name,
-        units: grn.items.reduce((s, i) => s + i.quantity, 0),
+        units: grn.items.reduce((s, i) => s + i.quantity * i.packSize, 0),
         totalCost: n(grn.totalCost),
         costPricesUpdated: updateCost,
       },

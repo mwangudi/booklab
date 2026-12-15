@@ -8,6 +8,7 @@ import { useCan } from '../lib/permissions';
 import { PAYMENT_METHODS, type PaymentMethod } from '../lib/categories';
 import type { ReopenedSale } from './PosPage';
 import { dateTime, fmt, money, num, startOfMonth, today } from '../lib/format';
+import { soldAs } from '../lib/packs';
 import { reprintSale } from '../lib/reprint';
 import { downloadCsv, downloadPdfReport } from '../lib/reportExport';
 import type { Sale } from '../types';
@@ -388,17 +389,23 @@ export default function SalesPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {selected.items.map((i) => (
+                  {selected.items.map((i) => {
+                    const sold = soldAs(i);
+                    return (
                     <tr key={i.id}>
                       <Td>
                         <div className="font-medium text-foreground">{i.book?.title ?? `Book #${i.bookId}`}</div>
                         {i.book?.sku && <div className="text-[11px] text-muted-foreground font-mono">{i.book.sku}</div>}
                       </Td>
-                      <Td num>{i.quantity}</Td>
-                      <Td num>{money(i.unitPrice)}</Td>
-                      <Td num>{money(i.quantity * num(i.unitPrice))}</Td>
+                      <Td num>
+                        {sold.qty}{sold.unit ? ` ${sold.unit}` : ''}
+                        {sold.unit && <div className="text-[11px] text-muted-foreground">= {i.quantity} {i.book?.unit || 'Piece'}</div>}
+                      </Td>
+                      <Td num>{money(sold.price)}</Td>
+                      <Td num>{money(sold.amount)}</Td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </Table>
             </div>

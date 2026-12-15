@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Plus, Save } from 'lucide-react';
+import { ArrowLeft, Plus, Save, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useApi } from '../lib/useApi';
 import { useAuth } from '../lib/auth';
@@ -62,6 +62,18 @@ const PRICE_FIELDS: { key: PriceField; label: string }[] = [
   { key: 'priceSchool', label: 'School' },
 ];
 
+/** A pack as typed; blank prices are worked out from the product's. */
+interface PackRow {
+  uid: number;
+  unit: string;
+  size: string;
+  price: string;
+  priceWholesale: string;
+  priceSchool: string;
+}
+let lastPack = 0;
+const blankPack = (): PackRow => ({ uid: ++lastPack, unit: '', size: '', price: '', priceWholesale: '', priceSchool: '' });
+
 interface FormState {
   title: string;
   category: string;
@@ -88,7 +100,10 @@ export default function ProductUpsertPage() {
   const existing = useMemo(() => books?.find((b) => String(b.id) === id) ?? null, [books, id]);
 
   const units = useUnits();
-  const [addingUnit, setAddingUnit] = useState(false);
+  /** Where a unit added on the spot goes: the product's own, or the pack with this uid. */
+  const [addingUnit, setAddingUnit] = useState<'own' | number | null>(null);
+  const [packs, setPacks] = useState<PackRow[]>([]);
+  const setPack = (uid: number, patch: Partial<PackRow>) => setPacks((p) => p.map((x) => (x.uid === uid ? { ...x, ...patch } : x)));
 
   const [form, setForm] = useState<FormState>(empty);
   // New products: suggest the next free code in a series. Typing a code of your own
@@ -141,6 +156,8 @@ export default function ProductUpsertPage() {
         priceSchool: existing.priceSchool != null ? String(num(existing.priceSchool)) : '',
         costPrice: String(num(existing.costPrice)),
       });
+      const amount = (v: unknown) => (v == null ? '' : String(num(v as number)));
+      setPacks((existing.packs ?? []).map((p) => ({ uid: ++lastPack, unit: p.unit, size: String(p.size), price: amount(p.price), priceWholesale: amount(p.priceWholesale), priceSchool: amount(p.priceSchool) })));
     }
   }, [existing]);
 
@@ -187,6 +204,18 @@ export default function ProductUpsertPage() {
       return;
     }
 
+    // A row left wholly blank is dropped; one half filled in is an error, not a silent loss.
+    const kept = packs.filter((p) => p.unit || p.size.trim() || p.price.trim() || p.priceWholesale.trim() || p.priceSchool.trim());
+    const own = (form.unit || 'Piece').toLowerCase();
+    for (const p of kept) {
+      const size = Number(p.size);
+      if (!p.unit) return setError('Choose the unit of each pack, or remove the pack.');
+      if (!Number.isInteger(size) || size < 2) return setError(`Enter how many are in one ${p.unit}: a whole number, 2 or more.`);
+      if (p.unit.toLowerCase() === own) return setError(`This product is already counted in ${form.unit}, so ${p.unit} cannot also be a pack of it.`);
+      if (kept.some((q) => q !== p && q.unit.toLowerCase() === p.unit.toLowerCase())) return setError(`${p.unit} is listed twice. Keep one.`);
+    }
+    const amount = (v: string) => (num(v) > 0 ? num(v) : null);
+
     // Omit empty optional fields — ISBN is unique, so never send an empty string.
     const payload: Record<string, unknown> = {
       title: form.title.trim(),
@@ -200,6 +229,9 @@ export default function ProductUpsertPage() {
       costPrice,
       priceWholesale: form.priceWholesale.trim() === '' ? null : num(form.priceWholesale),
       priceSchool: form.priceSchool.trim() === '' ? null : num(form.priceSchool),
+      ...(lockPrices ? {} : {
+        packs: kept.map((p) => ({ unit: p.unit, size: Number(p.size), price: amount(p.price), priceWholesale: amount(p.priceWholesale), priceSchool: amount(p.priceSchool) })),
+      }),
     };
 
     setSaving(true);
@@ -316,12 +348,12 @@ export default function ProductUpsertPage() {
                 </div>
               </FormField>
             )}
-            <FormField label="Sold in" hint="Pieces, dozens, reams, cartons, metres, litres…">
+            <FormField label="Counted in" hint="What stock counts: usually Piece. Dozens and boxes go under “Also sold by the pack”.">
               <div className="flex gap-2">
                 <div className="min-w-0 flex-1">
-                  <Select2 value={form.unit} onChange={(v) => set('unit', v)} options={units.options(form.unit)} ariaLabel="Sold in" />
+                  <Select2 value={form.unit} onChange={(v) => set('unit', v)} options={units.options(form.unit)} ariaLabel="Counted in" />
                 </div>
-                <Button type="button" variant="outline" onClick={() => setAddingUnit(true)} aria-label="Add a unit" title="Add a unit">
+                <Button type="button" variant="outline" onClick={() => setAddingUnit('own')} aria-label="Add a unit" title="Add a unit">
                   <Plus className="h-4 w-4" />
                 </Button>
               </div>
@@ -368,6 +400,75 @@ export default function ProductUpsertPage() {
               <FormField label="School price (KES)">
                 <Input type="number" min="0" step="0.01" value={form.priceSchool} onChange={(e) => set('priceSchool', e.target.value)} disabled={lockPrices} placeholder={form.unitPrice || '0'} className="font-mono" />
               </FormField>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-dashed border-border p-4">
+            <p className="text-xs font-medium text-muted-foreground mb-1">Also sold by the pack</p>
+            <p className="text-[11px] text-muted-foreground mb-3">
+              For a product sold in {form.unit || 'Piece'} and also by the dozen, box or carton. Stock stays in {form.unit || 'Piece'}: selling 1 Dozen of 12 takes 12 off.
+              {' '}Leave a price blank to charge the {form.unit || 'Piece'} price times the number in the pack. Pack prices are the same at every branch.
+              {lockPrices && ' Only an admin can change these.'}
+            </p>
+            <div className="space-y-3">
+              {packs.map((p) => {
+                const size = Number(p.size) || 0;
+                // What a blank price comes to, as the till will work it out.
+                const worked = (perPiece: string, capped: boolean) => {
+                  const pieces = Math.round(num(perPiece || form.unitPrice) * size * 100) / 100;
+                  return size ? String(capped && num(p.price) > 0 ? Math.min(pieces, num(p.price)) : pieces) : '';
+                };
+                return (
+                  <div key={p.uid} className="grid grid-cols-2 lg:grid-cols-12 gap-3 items-start rounded-md border border-border/60 p-3">
+                    <div className="col-span-2 lg:col-span-3">
+                      <FormField label="Pack">
+                        <div className="flex gap-2">
+                          <div className="min-w-0 flex-1">
+                            <Select2
+                              value={p.unit}
+                              onChange={(v) => setPack(p.uid, { unit: v, ...(v === 'Dozen' && !p.size ? { size: '12' } : {}) })}
+                              options={units.options(p.unit).filter((o) => o.value.toLowerCase() !== (form.unit || 'Piece').toLowerCase())}
+                              placeholder="Dozen, Box…"
+                              ariaLabel="Pack unit"
+                              disabled={lockPrices}
+                            />
+                          </div>
+                          {!lockPrices && (
+                            <Button type="button" variant="outline" onClick={() => setAddingUnit(p.uid)} aria-label="Add a unit for this pack" title="Add a unit">
+                              <Plus className="h-4 w-4" />
+                            </Button>
+                          )}
+                        </div>
+                      </FormField>
+                    </div>
+                    <div className="lg:col-span-2">
+                      <FormField label="How many in it">
+                        <Input type="number" min="2" step="1" value={p.size} onChange={(e) => setPack(p.uid, { size: e.target.value })} disabled={lockPrices} placeholder="12" className="font-mono" aria-label="Number in the pack" />
+                      </FormField>
+                    </div>
+                    {([['price', 'Retail', form.unitPrice], ['priceWholesale', 'Wholesale', form.priceWholesale], ['priceSchool', 'School', form.priceSchool]] as const).map(([key, label, perPiece]) => (
+                      <div key={key} className="lg:col-span-2">
+                        <FormField label={`${label} per pack`}>
+                          <Input type="number" min="0" step="0.01" value={p[key]} onChange={(e) => setPack(p.uid, { [key]: e.target.value })} disabled={lockPrices} placeholder={worked(perPiece, key !== 'price')} className="font-mono" aria-label={`${label} price per pack`} />
+                        </FormField>
+                      </div>
+                    ))}
+                    {!lockPrices && (
+                      <div className="lg:col-span-1 flex lg:justify-end lg:pt-6">
+                        <button type="button" onClick={() => setPacks((x) => x.filter((q) => q.uid !== p.uid))} className="inline-grid h-9 w-9 place-items-center rounded-lg text-[#9b2626] hover:bg-[#9b2626]/10" title="Remove pack" aria-label="Remove pack">
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {packs.length === 0 && lockPrices && <p className="text-xs text-muted-foreground">No packs set.</p>}
+              {!lockPrices && packs.length < 10 && (
+                <Button type="button" size="sm" variant="outline" onClick={() => setPacks((p) => [...p, blankPack()])}>
+                  <Plus className="h-3.5 w-3.5" /> Add a pack
+                </Button>
+              )}
             </div>
           </div>
 
@@ -433,11 +534,12 @@ export default function ProductUpsertPage() {
       </Card>
 
       <UnitModal
-        open={addingUnit}
-        onClose={() => setAddingUnit(false)}
+        open={addingUnit != null}
+        onClose={() => setAddingUnit(null)}
         onSaved={(name) => {
-          set('unit', name);
-          setAddingUnit(false);
+          if (typeof addingUnit === 'number') setPack(addingUnit, { unit: name });
+          else set('unit', name);
+          setAddingUnit(null);
           units.refresh();
         }}
       />

@@ -41,7 +41,12 @@ export async function unitRoutes(app: FastifyInstance) {
   app.get('/', async (req) => {
     const units = await app.prisma.unit.findMany({ orderBy: { id: 'asc' }, select: { id: true, name: true } });
     if ((req.query as { usage?: string }).usage !== '1') return units;
-    const used = await app.prisma.book.groupBy({ by: ['unit'], where: { deletedAt: null }, _count: { _all: true } });
+    // Sold in the unit itself, or by a pack of that name; a product is never both.
+    const [own, packs] = await Promise.all([
+      app.prisma.book.groupBy({ by: ['unit'], where: { deletedAt: null }, _count: { _all: true } }),
+      app.prisma.productPack.groupBy({ by: ['unit'], where: { book: { deletedAt: null } }, _count: { _all: true } }),
+    ]);
+    const used = [...own, ...packs];
     return units.map((u) => ({
       ...u,
       products: used.filter((r) => same(r.unit, u.name)).reduce((n, r) => n + r._count._all, 0),
@@ -71,7 +76,9 @@ export async function unitRoutes(app: FastifyInstance) {
     try {
       const products = await app.prisma.$transaction(async (tx) => {
         await tx.unit.update({ where: { id: unit.id }, data: { name } });
-        return (await tx.book.updateMany({ where: { unit: unit.name }, data: { unit: name } })).count;
+        const own = await tx.book.updateMany({ where: { unit: unit.name }, data: { unit: name } });
+        const packs = await tx.productPack.updateMany({ where: { unit: unit.name }, data: { unit: name } });
+        return own.count + packs.count;
       });
       invalidateCatalogue();
       await auditRequest(app.prisma, req, { entity: 'unit', entityId: unit.id, action: 'UPDATE', details: { from: unit.name, to: name, products } });
@@ -86,9 +93,9 @@ export async function unitRoutes(app: FastifyInstance) {
     const unit = await findUnit(req.params);
     if (!unit) return reply.code(404).send({ error: 'Unit not found' });
     if (same(unit.name, DEFAULT_UNIT)) return reply.code(409).send({ error: `${DEFAULT_UNIT} is the standard unit and cannot be removed.` });
-    const products = await app.prisma.book.count({ where: { unit: unit.name, deletedAt: null } });
+    const products = await app.prisma.book.count({ where: { deletedAt: null, OR: [{ unit: unit.name }, { packs: { some: { unit: unit.name } } }] } });
     if (products > 0) {
-      return reply.code(409).send({ error: `${products} product${products === 1 ? ' is' : 's are'} sold in ${unit.name}. Change ${products === 1 ? 'its' : 'their'} unit first.` });
+      return reply.code(409).send({ error: `${products} product${products === 1 ? ' is' : 's are'} sold in ${unit.name}. Change ${products === 1 ? 'its' : 'their'} unit or packs first.` });
     }
     await app.prisma.unit.delete({ where: { id: unit.id } });
     await auditRequest(app.prisma, req, { entity: 'unit', entityId: unit.id, action: 'DELETE', details: { name: unit.name } });

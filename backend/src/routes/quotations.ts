@@ -7,6 +7,7 @@ import { SYNC_ROLE, queueQuotation } from '../lib/outbox.js';
 import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries } from '../lib/docNumber.js';
 import { cashierPriceProblem, itemFields, kenyaYear, lineTotalFits, priceLines, withFreshNumber, type LineInput } from './invoices.js';
 import { mergedProductProblem } from '../lib/mergedProducts.js';
+import { withPackSizes } from '../lib/packs.js';
 
 /**
  * Quotations: a price offer to a customer, made on its own (not from an invoice).
@@ -142,11 +143,12 @@ export async function quotationRoutes(app: FastifyInstance) {
     const refs = await referenceProblem(app.prisma, body.items, isAdmin(req) ? body.branchId : null);
     if (refs) return reply.code(400).send({ error: refs });
 
-    const priced = priceQuotation(body.items);
+    const items = await withPackSizes(app.prisma, body.items);
+    const priced = priceQuotation(items);
     // As with invoices, a manager quotes for their own branch; only an admin picks another.
     const branchId = isAdmin(req) ? body.branchId ?? req.user.branchId ?? null : req.user.branchId ?? null;
     if (req.user.role === 'CASHIER') {
-      const problem = await cashierPriceProblem(app.prisma, branchId, body.priceTier, body.items);
+      const problem = await cashierPriceProblem(app.prisma, branchId, body.priceTier, items);
       if (problem) return reply.code(400).send({ error: problem });
     }
 
@@ -197,13 +199,14 @@ export async function quotationRoutes(app: FastifyInstance) {
 
     const branchId = body.branchId !== undefined && isAdmin(req) ? body.branchId : before.branchId;
     const priceTier = body.priceTier ?? before.priceTier;
+    const items = body.items ? await withPackSizes(app.prisma, body.items, before.items) : undefined;
     // A quotation saved with VAT before VAT was dropped is repriced without it on its next save.
-    const source = body.items ?? (before.chargeVat || n(before.vatTotal) > 0
-      ? before.items.map((i) => ({ bookId: i.bookId, description: i.description, unit: i.unit, quantity: n(i.quantity), unitPrice: n(i.unitPrice), vatRate: n(i.vatRate) }))
+    const source = items ?? (before.chargeVat || n(before.vatTotal) > 0
+      ? before.items.map((i) => ({ bookId: i.bookId, description: i.description, unit: i.unit, packSize: i.packSize, quantity: n(i.quantity), unitPrice: n(i.unitPrice), vatRate: n(i.vatRate) }))
       : null);
     // A cashier's prices are checked against the tier whenever the lines or the tier change.
-    const toCheck = body.items ?? (body.priceTier !== undefined
-      ? before.items.map((i) => ({ bookId: i.bookId, description: i.description, unitPrice: n(i.unitPrice) }))
+    const toCheck = items ?? (body.priceTier !== undefined
+      ? before.items.map((i) => ({ bookId: i.bookId, description: i.description, unit: i.unit, packSize: i.packSize, unitPrice: n(i.unitPrice) }))
       : null);
     if (toCheck && req.user.role === 'CASHIER') {
       const problem = await cashierPriceProblem(app.prisma, branchId, priceTier, toCheck);

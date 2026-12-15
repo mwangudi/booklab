@@ -9,6 +9,8 @@ import type { Book, GoodsReceipt, Supplier } from '../../types';
 import { BranchSelect, useBranches } from '../../components/BranchSelect';
 import { Alert, Button, Card, FormField, Input, Loading, Modal, PageHeader, Pill, SectionTitle, Textarea } from '../../components/ui';
 import { Select2 } from '../../components/Select2';
+import { LinePackNote } from '../../components/LinePackNote';
+import { lineUnitOptions, packOf } from '../../lib/packs';
 import { recordKey, useCanonicalAddress } from '../../lib/recordLink';
 import { useAuth } from '../../lib/auth';
 import { makeMatcher } from '../../lib/search';
@@ -17,11 +19,13 @@ interface Line {
   bookId: string;
   description: string;
   unit: string;
+  /** Pieces of the product in one of `unit`: 50 for a box of 50, 1 when the unit is not a pack of it. */
+  packSize: number;
   quantity: string;
   unitCost: string;
 }
 
-const blankLine = (): Line => ({ bookId: '', description: '', unit: 'Piece', quantity: '1', unitCost: '0' });
+const blankLine = (): Line => ({ bookId: '', description: '', unit: 'Piece', packSize: 1, quantity: '1', unitCost: '0' });
 
 export default function GoodsReceiptEditorPage() {
   const units = useUnits();
@@ -65,6 +69,7 @@ export default function GoodsReceiptEditorPage() {
         bookId: String(i.bookId),
         description: i.description,
         unit: i.unit,
+        packSize: i.packSize ?? 1,
         quantity: String(i.quantity),
         unitCost: String(num(i.unitCost)),
       })),
@@ -73,11 +78,21 @@ export default function GoodsReceiptEditorPage() {
 
   const setLine = (i: number, patch: Partial<Line>) => setLines((p) => p.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
 
+  const bookOf = (bookId: string) => books?.find((x) => String(x.id) === bookId);
+
+  /** Changing the unit to or from a pack keeps the cost of one piece: 17 each is 850 a box of 50. */
+  const chooseUnit = (i: number, unit: string) => {
+    const l = lines[i];
+    const size = packOf(bookOf(l.bookId), unit)?.size ?? 1;
+    const cost = Math.round((num(l.unitCost) / l.packSize) * size * 100) / 100;
+    setLine(i, { unit, packSize: size, ...(size !== l.packSize ? { unitCost: String(cost) } : {}) });
+  };
+
   /** Choosing a product carries its description, unit and last known cost across. */
   const chooseBook = (i: number, v: string) => {
     const b = books?.find((x) => String(x.id) === v);
     if (!b) return setLine(i, { bookId: '' });
-    setLine(i, { bookId: v, description: b.title, unit: b.unit || 'Piece', unitCost: String(num(b.costPrice)) });
+    setLine(i, { bookId: v, description: b.title, unit: b.unit || 'Piece', packSize: 1, unitCost: String(num(b.costPrice)) });
   };
 
   /** The top matches for the quick-add box, exact text first. */
@@ -94,7 +109,7 @@ export default function GoodsReceiptEditorPage() {
     setLines((prev) => {
       const at = prev.findIndex((l) => l.bookId === String(b.id));
       if (at >= 0) return prev.map((l, i) => (i === at ? { ...l, quantity: String(Math.round(num(l.quantity)) + 1) } : l));
-      const line = { bookId: String(b.id), description: b.title, unit: b.unit || 'Piece', quantity: '1', unitCost: String(num(b.costPrice)) };
+      const line = { bookId: String(b.id), description: b.title, unit: b.unit || 'Piece', packSize: 1, quantity: '1', unitCost: String(num(b.costPrice)) };
       // Fill an untouched blank first line rather than leave it behind.
       const blank = prev.length === 1 && !prev[0].bookId;
       return blank ? [line] : [...prev, line];
@@ -116,6 +131,7 @@ export default function GoodsReceiptEditorPage() {
         bookId: Number(l.bookId),
         description: l.description.trim(),
         unit: l.unit,
+        packSize: l.packSize,
         quantity: Math.round(num(l.quantity)),
         unitCost: num(l.unitCost),
       }));
@@ -310,7 +326,7 @@ export default function GoodsReceiptEditorPage() {
         <div className="space-y-2">
           {lines.map((l, i) => (
             <div key={i} className="grid grid-cols-12 gap-2 items-end rounded-lg border border-border p-2.5">
-              <div className="col-span-12 lg:col-span-4">
+              <div className="col-span-12 lg:col-span-3">
                 <FormField label={i === 0 ? 'Product' : ''}>
                   <Select2 value={l.bookId} onChange={(v) => chooseBook(i, v)} options={bookOptions} disabled={readOnly} />
                 </FormField>
@@ -325,12 +341,13 @@ export default function GoodsReceiptEditorPage() {
                   <Input type="number" min="1" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} className="font-mono" disabled={readOnly} />
                 </FormField>
               </div>
-              <div className="col-span-4 lg:col-span-1">
+              <div className="col-span-4 lg:col-span-2">
                 <FormField label={i === 0 ? 'Unit' : ''}>
                   <Select2
                     value={l.unit}
-                    onChange={(v) => setLine(i, { unit: v })}
-                    options={units.options(l.unit)}
+                    onChange={(v) => chooseUnit(i, v)}
+                    options={lineUnitOptions(bookOf(l.bookId), units.options(l.unit))}
+                    ariaLabel={`Unit, line ${i + 1}`}
                     searchable={false}
                     disabled={readOnly}
                   />
@@ -357,6 +374,11 @@ export default function GoodsReceiptEditorPage() {
                   </button>
                 )}
               </div>
+              {l.bookId && (
+                <div className="col-span-12">
+                  <LinePackNote book={bookOf(l.bookId)} unit={l.unit} size={l.packSize} quantity={l.quantity} locked={readOnly} onUseCurrent={() => chooseUnit(i, l.unit)} />
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -394,7 +416,7 @@ export default function GoodsReceiptEditorPage() {
       >
         <div className="space-y-4">
           <Alert tone="amber">
-            This adds every line ({lines.filter((l) => l.bookId && num(l.quantity) > 0).reduce((s, l) => s + Math.round(num(l.quantity)), 0)} units) to{' '}
+            This adds every line ({lines.filter((l) => l.bookId && num(l.quantity) > 0).reduce((s, l) => s + Math.round(num(l.quantity)) * l.packSize, 0)} pieces) to{' '}
             <b>{grn?.branch?.name ?? branches?.find((b) => b.id === branchId)?.name ?? 'the branch'}</b> stock as an attributable intake movement and books{' '}
             <b>{money(total)}</b> as owed to {grn?.supplier?.name ?? suppliers?.find((x) => x.id === supplierId)?.name ?? 'the supplier'}. It cannot be edited afterwards.
           </Alert>

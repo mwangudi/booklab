@@ -8,6 +8,7 @@ import { auditRequest, diff } from '../lib/audit.js';
 import { SYNC_ROLE, enqueueOutbox, queueInvoice, queueCustomerPayment } from '../lib/outbox.js';
 import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries, seriesStem } from '../lib/docNumber.js';
 import { mergedProductProblem } from '../lib/mergedProducts.js';
+import { packPrice, packsByBook, sameUnit, withPackSizes } from '../lib/packs.js';
 
 const customerSchema = z.object({
   name: z.string().min(1).max(160),
@@ -33,6 +34,8 @@ export const itemFields = z.object({
   bookId: z.number().int().nullable().optional(),
   description: z.string().min(1).max(190),
   unit: z.string().min(1).max(40).default('Piece'),
+  /** How many of the product's own unit one of `unit` is, as the page showed it (see withPackSizes). */
+  packSize: z.number().int().min(1).max(10_000).optional(),
   // Bounded so a slip of the keyboard is a clear 400 rather than a database overflow.
   quantity: z.number().nonnegative().max(1_000_000),
   unitPrice: z.number().nonnegative().max(100_000_000),
@@ -126,12 +129,12 @@ async function bookOutPending(
   userId: number,
 ): Promise<number | null> {
   const items = await tx.invoiceItem.findMany({ where: { invoiceId: inv.id }, orderBy: { sortOrder: 'asc' } });
-  // Stock moves in whole units, as at the till.
+  // Stock moves in whole pieces, as at the till: 2 dozen is 24.
   const pending = items
     .map((i) => {
       const qty = n(i.quantity);
       const done = n(i.deliveredQty);
-      const units = i.bookId != null ? Math.round(qty) - Math.round(done) : 0;
+      const units = i.bookId != null ? Math.round(qty * i.packSize) - Math.round(done * i.packSize) : 0;
       // Revenue for the part not yet booked out, net of VAT (VAT is owed to KRA, not earned).
       const share = qty > 0 ? Math.max(0, qty - done) / qty : 0;
       return { item: i, units, net: round2(n(i.netAmount) * share) };
@@ -178,15 +181,19 @@ async function bookOutPending(
         subtotal: net,
         total: net,
         items: {
-          create: stockLines.map((p) => ({
-            bookId: p.item.bookId!,
-            quantity: p.units,
-            unitPrice: round2(p.net / p.units),
-            costPrice: costOf(p.item.bookId!),
-          })),
+          create: stockLines.map((p) => {
+            const size = p.item.packSize;
+            return {
+              bookId: p.item.bookId!,
+              quantity: p.units,
+              unitPrice: round2(p.net / p.units),
+              costPrice: costOf(p.item.bookId!),
+              ...(size > 1 && p.units % size === 0 ? { packUnit: p.item.unit, packSize: size, packPrice: round2(p.net / (p.units / size)) } : {}),
+            };
+          }),
         },
       },
-      select: { id: true, uuid: true, createdAt: true, items: { select: { uuid: true, bookId: true, quantity: true, unitPrice: true, costPrice: true } } },
+      select: { id: true, uuid: true, createdAt: true, items: { select: { uuid: true, bookId: true, quantity: true, unitPrice: true, costPrice: true, packUnit: true, packSize: true, packPrice: true } } },
     });
     saleId = sale.id;
 
@@ -204,6 +211,7 @@ async function bookOutPending(
         items: sale.items.map((i) => ({
           uuid: i.uuid, bookUuid: bookUuid.get(i.bookId), quantity: i.quantity,
           unitPrice: Number(i.unitPrice), costPrice: Number(i.costPrice),
+          ...(i.packUnit ? { packUnit: i.packUnit, packSize: i.packSize, packPrice: Number(i.packPrice) } : {}),
         })),
       });
     }
@@ -226,7 +234,7 @@ async function bookOutPending(
   return saleId;
 }
 
-export type LineInput = { bookId?: number | null; description: string; unit: string; quantity: number; unitPrice: number; vatRate: number };
+export type LineInput = { bookId?: number | null; description: string; unit: string; packSize: number; quantity: number; unitPrice: number; vatRate: number };
 
 /**
  * Split each line into net, VAT and gross. With EXCLUSIVE pricing the captured
@@ -243,6 +251,7 @@ export function priceLines(items: LineInput[], vatMode: 'EXCLUSIVE' | 'INCLUSIVE
       bookId: it.bookId ?? null,
       description: it.description,
       unit: it.unit,
+      packSize: it.packSize,
       quantity: it.quantity,
       unitPrice: it.unitPrice,
       vatRate: rate,
@@ -270,11 +279,12 @@ export async function cashierPriceProblem(
   prisma: FastifyInstance['prisma'],
   branchId: number | null,
   priceTier: string,
-  items: Array<{ bookId?: number | null; description: string; unitPrice: unknown }>,
+  items: Array<{ bookId?: number | null; description: string; unit: string; packSize: number; unitPrice: unknown }>,
 ): Promise<string | null> {
   const ids = items.map((i) => i.bookId).filter((x): x is number => x != null);
   if (ids.length === 0) return null;
-  const [books, shelf] = await Promise.all([
+  const [packs, books, shelf] = await Promise.all([
+    packsByBook(prisma, ids),
     prisma.book.findMany({ where: { id: { in: ids } }, select: { id: true, title: true, unitPrice: true, priceWholesale: true, priceSchool: true } }),
     branchId == null ? Promise.resolve([]) : prisma.stock.findMany({ where: { branchId, bookId: { in: ids } }, select: { bookId: true, price: true, priceWholesale: true, priceSchool: true } }),
   ]);
@@ -290,10 +300,15 @@ export async function cashierPriceProblem(
     const sh = shelfById.get(it.bookId);
     const catalogue = tierOf(b.unitPrice, b.priceWholesale, b.priceSchool);
     const branch = tierOf(sh?.price ?? b.unitPrice, sh?.priceWholesale ?? b.priceWholesale, sh?.priceSchool ?? b.priceSchool);
-    const floor = Math.min(catalogue, branch);
+    // A line by the pack is held to the pack's price; one whose pack has changed since, to its pieces'.
+    const pack = it.packSize > 1
+      ? packs.get(b.id)?.find((p) => sameUnit(p.unit, it.unit) && p.size === it.packSize)
+        ?? { unit: it.unit, size: it.packSize, price: null, priceWholesale: null, priceSchool: null }
+      : null;
+    const floor = pack ? Math.min(packPrice(pack, priceTier, catalogue), packPrice(pack, priceTier, branch)) : Math.min(catalogue, branch);
     const price = Number(it.unitPrice);
     if (floor <= 0 && price <= 0) problems.push(`${b.title} (no price set)`);
-    else if (floor > 0 && price < floor - 0.01) problems.push(`${b.title} (minimum ${floor.toFixed(2)})`);
+    else if (floor > 0 && price < floor - 0.01) problems.push(`${b.title} (minimum ${floor.toFixed(2)}${pack ? ` per ${it.unit}` : ''})`);
   }
   return problems.length ? `These lines are below the ${priceTier.toLowerCase()} price: ${problems.join('; ')}. Ask a manager.` : null;
 }
@@ -546,11 +561,12 @@ export async function invoiceRoutes(app: FastifyInstance) {
     // VAT settings default to the customer's, but the invoice can override them.
     const chargeVat = body.chargeVat ?? customer.chargeVat;
     const vatMode = asVatMode(body.vatMode ?? customer.vatMode);
-    const priced = priceLines(body.items, vatMode, chargeVat);
+    const items = await withPackSizes(app.prisma, body.items);
+    const priced = priceLines(items, vatMode, chargeVat);
     // A manager raises documents for their own branch; only an admin picks another.
     const branchId = isAdmin(req) ? body.branchId ?? req.user.branchId ?? null : req.user.branchId ?? null;
     if (req.user.role === 'CASHIER') {
-      const problem = await cashierPriceProblem(app.prisma, branchId, body.priceTier, body.items);
+      const problem = await cashierPriceProblem(app.prisma, branchId, body.priceTier, items);
       if (problem) return reply.code(400).send({ error: problem });
     }
 
@@ -598,6 +614,8 @@ export async function invoiceRoutes(app: FastifyInstance) {
     if (before.status === 'PAID') return reply.code(409).send({ error: 'A paid invoice can no longer be edited.' });
     if (before.status === 'CANCELLED') return reply.code(409).send({ error: 'A cancelled invoice can no longer be edited.' });
 
+    const items = body.items ? await withPackSizes(app.prisma, body.items, before.items) : undefined;
+
     // A delivered invoice stays open: customers keep collecting goods against it until
     // they pay. Whatever is added is booked out of stock on save, so editing one needs
     // the right to deliver, and what has already left the shelf is fixed.
@@ -618,8 +636,8 @@ export async function invoiceRoutes(app: FastifyInstance) {
       if (locked.length) {
         return reply.code(409).send({ error: `Goods on this invoice have been delivered, so its ${locked.join(', ')} can no longer change.` });
       }
-      if (body.items) {
-        const sent = new Map(body.items.filter((i) => i.id != null).map((i) => [i.id!, i]));
+      if (items) {
+        const sent = new Map(items.filter((i) => i.id != null).map((i) => [i.id!, i]));
         const problems: string[] = [];
         for (const old of before.items) {
           const out = done.get(old.id) ?? 0;
@@ -627,6 +645,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
           const now = sent.get(old.id);
           if (!now) problems.push(`${old.description} (already delivered — it cannot be removed)`);
           else if ((now.bookId ?? null) !== old.bookId) problems.push(`${old.description} (already delivered — the product cannot change)`);
+          else if (now.packSize !== old.packSize || (old.packSize > 1 && !sameUnit(now.unit, old.unit))) problems.push(`${old.description} (already delivered by the ${old.unit} — add a new line for another unit)`);
           else if (now.quantity + 0.001 < out) problems.push(`${old.description} (${out} already delivered — the quantity cannot go below that)`);
           else if (Math.abs(now.unitPrice - n(old.unitPrice)) > 0.001 || Math.abs((before.chargeVat ? now.vatRate : 0) - n(old.vatRate)) > 0.001) {
             problems.push(`${old.description} (already delivered at ${n(old.unitPrice).toFixed(2)} — add a new line for a different price)`);
@@ -638,7 +657,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
 
     // Changing the lines or the tier must not take a cashier's invoice below the set price.
     if (req.user.role === 'CASHIER' && (body.items || body.priceTier)) {
-      const lines = body.items ?? before.items;
+      const lines = items ?? before.items;
       const problem = await cashierPriceProblem(app.prisma, before.branchId, body.priceTier ?? before.priceTier, lines);
       if (problem) return reply.code(400).send({ error: problem });
     }
@@ -650,13 +669,14 @@ export async function invoiceRoutes(app: FastifyInstance) {
     const chargeVat = body.chargeVat ?? before.chargeVat;
     const vatMode = asVatMode(body.vatMode ?? before.vatMode);
     const source: Array<LineInput & { id?: number }> | null =
-      body.items ??
+      items ??
       (body.chargeVat !== undefined || body.vatMode !== undefined
         ? before.items.map((i) => ({
             id: i.id,
             bookId: i.bookId,
             description: i.description,
             unit: i.unit,
+            packSize: i.packSize,
             quantity: n(i.quantity),
             unitPrice: n(i.unitPrice),
             vatRate: n(i.vatRate),
@@ -826,7 +846,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
     };
     const lines = request.items.map((i) => {
       const b = bookById.get(i.bookId)!;
-      return { bookId: i.bookId, description: b.title, unit: b.unit || 'Piece', quantity: i.quantity, unitPrice: priceOf(i.bookId), vatRate: Number(b.vatRate) };
+      return { bookId: i.bookId, description: b.title, unit: b.unit || 'Piece', packSize: 1, quantity: i.quantity, unitPrice: priceOf(i.bookId), vatRate: Number(b.vatRate) };
     });
     const unpriced = lines.filter((l) => l.unitPrice <= 0).map((l) => l.description);
     const chargeVat = customer.chargeVat;

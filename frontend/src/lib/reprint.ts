@@ -1,5 +1,6 @@
 import { api } from './api';
 import { dateTime, num } from './format';
+import { soldAs } from './packs';
 import { printReceipt, type ReceiptData } from './printReceipt';
 import type { Sale } from '../types';
 
@@ -13,11 +14,10 @@ export function receiptFromSale(sale: Sale, opts: { copy?: number; reprintedBy?:
     cashier: sale.user?.name,
     paymentMethod: sale.paymentMethod,
     mpesaRef: sale.mpesaRef,
-    items: sale.items.map((i) => ({
-      title: i.book?.title ?? `Item #${i.bookId}`,
-      qty: i.quantity,
-      unitPrice: num(i.unitPrice),
-    })),
+    items: sale.items.map((i) => {
+      const sold = soldAs(i);
+      return { title: i.book?.title ?? `Item #${i.bookId}`, qty: sold.qty, unit: sold.unit, unitPrice: sold.price };
+    }),
     total: num(sale.total),
     subtotal: num(sale.subtotal ?? sale.total),
     discount: num(sale.discount ?? 0),

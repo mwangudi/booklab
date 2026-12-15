@@ -13,6 +13,8 @@ import type { Book, Customer, Quotation, QuotationStatus, Stock } from '../../ty
 import { BranchSelect } from '../../components/BranchSelect';
 import { Alert, Button, Card, FormField, Input, Loading, PageHeader, SectionTitle, Textarea } from '../../components/ui';
 import { Select2 } from '../../components/Select2';
+import { LinePackNote } from '../../components/LinePackNote';
+import { lineUnitOptions, packOf, unitPriceOf } from '../../lib/packs';
 
 interface Line {
   /** Kept on screen only: a stable key, so removing a line doesn't hand its picker to the next. */
@@ -22,6 +24,8 @@ interface Line {
   bookId: number | null;
   description: string;
   unit: string;
+  /** Pieces of the product in one of `unit`: 12 for a dozen, 1 when the unit is not a pack of it. */
+  packSize: number;
   quantity: string;
   unitPrice: string;
 }
@@ -31,7 +35,7 @@ const FREE_TEXT = '__free__';
 const r2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
 let lastUid = 0;
 const nextUid = () => ++lastUid;
-const blankLine = (): Line => ({ uid: nextUid(), bookId: null, description: '', unit: 'Piece', quantity: '1', unitPrice: '0' });
+const blankLine = (): Line => ({ uid: nextUid(), bookId: null, description: '', unit: 'Piece', packSize: 1, quantity: '1', unitPrice: '0' });
 
 export const QUOTATION_STATUS_LABEL: Record<QuotationStatus, string> = {
   DRAFT: 'Draft',
@@ -135,6 +139,7 @@ export default function QuotationEditorPage() {
         bookId: i.bookId,
         description: i.description,
         unit: i.unit,
+        packSize: i.packSize ?? 1,
         quantity: String(num(i.quantity)),
         unitPrice: String(num(i.unitPrice)),
       })),
@@ -143,27 +148,30 @@ export default function QuotationEditorPage() {
 
   const setLine = (i: number, patch: Partial<Line>) => setLines((p) => p.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
 
-  /** The branch's price for the chosen tier, falling back to the catalogue — as the server checks. */
-  const tierPrice = (s: Stock) => {
-    const b = s.book;
-    const retail = num(s.price ?? b.unitPrice);
-    if (priceTier === 'WHOLESALE') return num(s.priceWholesale ?? b.priceWholesale ?? retail);
-    if (priceTier === 'SCHOOL') return num(s.priceSchool ?? b.priceSchool ?? retail);
-    return retail;
+  /** A product as this branch sells it, or from the catalogue when no branch is chosen. */
+  const rowOf = (bookId: number | null): Stock | undefined => {
+    if (bookId == null) return undefined;
+    const b = shelfByBook.get(bookId) ? undefined : catalogueBooks?.find((x) => x.id === bookId);
+    return shelfByBook.get(bookId) ?? (b ? ({ bookId: b.id, quantity: 0, price: null, book: b } as unknown as Stock) : undefined);
+  };
+
+  /** Changing the unit brings its pack size and price, when the product is sold by it. */
+  const chooseUnit = (i: number, unit: string) => {
+    const s = rowOf(lines[i].bookId);
+    const pack = packOf(s?.book, unit);
+    const priced = s && (pack || lines[i].packSize > 1 || packOf(s.book, lines[i].unit));
+    setLine(i, { unit, packSize: pack?.size ?? 1, ...(priced ? { unitPrice: String(unitPriceOf(s, priceTier, unit)) } : {}) });
   };
 
   /** Picking a product fills its description, unit and price; picking one already listed adds to that line. */
   const chooseBook = (i: number, value: string) => {
     if (value === FREE_TEXT) return setLine(i, { bookId: null, free: true, description: '' });
     if (!value) return setLine(i, { bookId: null, free: false, description: '' });
-    const bookId = Number(value);
-    const s = shelfByBook.get(bookId) ?? (() => {
-      const b = catalogueBooks?.find((x) => x.id === bookId);
-      return b ? ({ bookId: b.id, quantity: 0, price: null, book: b } as unknown as Stock) : undefined;
-    })();
+    const s = rowOf(Number(value));
     if (!s) return;
     const b = s.book;
-    const other = lines.findIndex((l, j) => j !== i && l.bookId === b.id);
+    // A line by the pack is left alone: loose pieces go on a line of their own.
+    const other = lines.findIndex((l, j) => j !== i && l.bookId === b.id && l.packSize === 1);
     if (other >= 0) {
       const newQty = r2(num(lines[other].quantity) + Math.max(1, num(lines[i].quantity) || 1));
       setLines((p) => p.map((l, idx) => (idx === other ? { ...l, quantity: String(newQty) } : l)).filter((_, idx) => idx !== i));
@@ -173,11 +181,11 @@ export default function QuotationEditorPage() {
     }
     setNotice(null);
     setMerged(null);
-    setLine(i, { bookId: b.id, free: false, description: b.title, unit: b.unit || 'Piece', unitPrice: String(tierPrice(s)) });
+    setLine(i, { bookId: b.id, free: false, description: b.title, unit: b.unit || 'Piece', packSize: 1, unitPrice: String(unitPriceOf(s, priceTier, null)) });
   };
 
   /** Products on more than one line at the same price and unit, which can become one line. */
-  const sameTerms = (a: Line, b: Line) => num(a.unitPrice) === num(b.unitPrice) && a.unit === b.unit;
+  const sameTerms = (a: Line, b: Line) => num(a.unitPrice) === num(b.unitPrice) && a.unit === b.unit && a.packSize === b.packSize;
   const groups = (() => {
     const byBook = new Map<number, number[]>();
     lines.forEach((l, idx) => l.bookId != null && byBook.set(l.bookId, [...(byBook.get(l.bookId) ?? []), idx]));
@@ -215,6 +223,7 @@ export default function QuotationEditorPage() {
         bookId: l.bookId,
         description: l.description.trim(),
         unit: l.unit,
+        packSize: l.packSize,
         quantity: num(l.quantity),
         unitPrice: num(l.unitPrice),
         vatRate: 0,
@@ -352,7 +361,7 @@ export default function QuotationEditorPage() {
     ...(customers ?? []).map((c) => ({ value: String(c.id), label: c.name })),
   ];
   const qtyListed = new Map<number, number>();
-  for (const l of lines) if (l.bookId != null) qtyListed.set(l.bookId, r2((qtyListed.get(l.bookId) ?? 0) + num(l.quantity)));
+  for (const l of lines) if (l.bookId != null) qtyListed.set(l.bookId, r2((qtyListed.get(l.bookId) ?? 0) + num(l.quantity) * l.packSize));
   const listed = (bookId: number) => (qtyListed.has(bookId) ? ` · on this quotation (qty ${qtyListed.get(bookId)})` : '');
   const bookOptions = [
     { value: FREE_TEXT, label: 'Free text — type your own description (a service, delivery…)' },
@@ -552,8 +561,11 @@ export default function QuotationEditorPage() {
                 </div>
                 <div className="col-span-4 lg:col-span-2">
                   <FormField label={i === 0 ? 'Unit' : ''}>
-                    <Select2 value={l.unit} onChange={(v) => setLine(i, { unit: v })} options={units.options(l.unit)} searchable={false} disabled={readOnly} ariaLabel={`Unit, line ${i + 1}`} />
+                    <Select2 value={l.unit} onChange={(v) => chooseUnit(i, v)} options={lineUnitOptions(rowOf(l.bookId)?.book, units.options(l.unit))} searchable={false} disabled={readOnly} ariaLabel={`Unit, line ${i + 1}`} />
                   </FormField>
+                  {l.bookId != null && (
+                    <LinePackNote book={rowOf(l.bookId)?.book} unit={l.unit} size={l.packSize} quantity={l.quantity} locked={readOnly} onUseCurrent={() => chooseUnit(i, l.unit)} />
+                  )}
                 </div>
                 <div className="col-span-4 lg:col-span-1">
                   <FormField label={i === 0 ? 'Unit price' : ''} error={le.unitPrice}>

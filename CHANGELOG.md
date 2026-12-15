@@ -3,6 +3,20 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-15 — Packs (dozens, boxes, bundles)
+
+- A product can also be sold by the pack. On the product form, "Also sold by the pack" takes the
+  unit (Dozen, Bundle, Packet…), how many are in it, and optional retail, wholesale and school
+  prices. A blank price is the single price times the number in the pack: envelopes at 10 in a
+  bundle of 25 come to 250. Only an admin changes packs on an existing product.
+- Till: a product with packs shows them, and its cart line has a button for each. Selling 1 bundle
+  of 25 takes 25 off stock. Receipts and Sales show the pack sold.
+- Invoices, quotations and goods received: choosing a pack fills in its price (or cost) and shows
+  how many pieces it is. A unit that is not a pack of the product still counts as one, and the
+  line now says so.
+- Stock, costs and reports stay in single pieces. Documents keep the pack size they were saved with.
+- Branch laptops receive packs when they sync; packs are set on the main website only.
+
 ## 2026-12-15 — Units of measure
 
 - New page, Catalogue & Stock → Units of measure: add a unit (Tray, Pad, Gross…) and it is

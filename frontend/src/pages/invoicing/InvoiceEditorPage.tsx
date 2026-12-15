@@ -14,6 +14,8 @@ import type { Book, Customer, Invoice, Stock } from '../../types';
 import { BranchSelect, useBranches } from '../../components/BranchSelect';
 import { Alert, Button, Card, FormField, Input, Loading, Modal, PageHeader, Pill, SectionTitle, Textarea } from '../../components/ui';
 import { Select2 } from '../../components/Select2';
+import { LinePackNote } from '../../components/LinePackNote';
+import { lineUnitOptions, packOf, unitPriceOf } from '../../lib/packs';
 import { invoicePath } from '../../lib/invoiceLink';
 import { RecordPaymentModal, type PayableInvoice } from '../../components/RecordPaymentModal';
 
@@ -29,6 +31,8 @@ interface Line {
   bookId: number | null;
   description: string;
   unit: string;
+  /** Pieces of the product in one of `unit`: 12 for a dozen, 1 when the unit is not a pack of it. */
+  packSize: number;
   quantity: string;
   unitPrice: string;
   vatRate: string;
@@ -42,7 +46,7 @@ const r2q = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
 
 let lastUid = 0;
 const nextUid = () => ++lastUid;
-const blankLine = (): Line => ({ uid: nextUid(), delivered: 0, bookId: null, description: '', unit: 'Piece', quantity: '1', unitPrice: '0', vatRate: '16' });
+const blankLine = (): Line => ({ uid: nextUid(), delivered: 0, bookId: null, description: '', unit: 'Piece', packSize: 1, quantity: '1', unitPrice: '0', vatRate: '16' });
 
 export default function InvoiceEditorPage() {
   const units = useUnits();
@@ -155,6 +159,7 @@ export default function InvoiceEditorPage() {
         bookId: i.bookId,
         description: i.description,
         unit: i.unit,
+        packSize: i.packSize ?? 1,
         quantity: String(num(i.quantity)),
         unitPrice: String(num(i.unitPrice)),
         vatRate: String(num(i.vatRate)),
@@ -176,28 +181,31 @@ export default function InvoiceEditorPage() {
 
   const setLine = (i: number, patch: Partial<Line>) => setLines((p) => p.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
 
-  /** The branch's price for the invoice's tier, falling back to the catalogue — as the server does. */
-  const tierPrice = (s: Stock) => {
-    const b = s.book;
-    const retail = num(s.price ?? b.unitPrice);
-    if (priceTier === 'WHOLESALE') return num(s.priceWholesale ?? b.priceWholesale ?? retail);
-    if (priceTier === 'SCHOOL') return num(s.priceSchool ?? b.priceSchool ?? retail);
-    return retail;
+  /** A product as this branch sells it, or from the catalogue when no branch is chosen. */
+  const rowOf = (bookId: number | null): Stock | undefined => {
+    if (bookId == null) return undefined;
+    const b = shelfByBook.get(bookId) ? undefined : catalogueBooks?.find((x) => x.id === bookId);
+    return shelfByBook.get(bookId) ?? (b ? ({ bookId: b.id, quantity: 0, price: null, book: b } as unknown as Stock) : undefined);
+  };
+
+  /** Changing the unit brings its pack size and price, when the product is sold by it. */
+  const chooseUnit = (i: number, unit: string) => {
+    const s = rowOf(lines[i].bookId);
+    const pack = packOf(s?.book, unit);
+    const priced = s && (pack || lines[i].packSize > 1 || packOf(s.book, lines[i].unit));
+    setLine(i, { unit, packSize: pack?.size ?? 1, ...(priced ? { unitPrice: String(unitPriceOf(s, priceTier, unit)) } : {}) });
   };
 
   /** Picking a product fills the description, unit, price and VAT rate. */
   const chooseBook = (i: number, bookIdStr: string) => {
     if (bookIdStr === FREE_TEXT) return setLine(i, { bookId: null, free: true, description: '' });
     if (!bookIdStr) return setLine(i, { bookId: null, free: false, description: '' });
-    const id = Number(bookIdStr);
-    const s = shelfByBook.get(id) ?? (() => {
-      const b = catalogueBooks?.find((x) => x.id === id);
-      return b ? ({ bookId: b.id, quantity: 0, price: null, book: b } as unknown as Stock) : undefined;
-    })();
+    const s = rowOf(Number(bookIdStr));
     if (!s) return;
     const b = s.book;
-    // Already on the invoice: add to that line rather than start a second one.
-    const other = lines.findIndex((l, j) => j !== i && l.bookId === b.id);
+    // Already on the invoice: add to that line rather than start a second one. A line by the
+    // pack is left alone: loose pieces go on a line of their own.
+    const other = lines.findIndex((l, j) => j !== i && l.bookId === b.id && l.packSize === 1);
     if (other >= 0 && lines[i].delivered === 0) {
       const add = Math.max(1, num(lines[i].quantity) || 1);
       const newQty = r2q(num(lines[other].quantity) + add);
@@ -208,7 +216,7 @@ export default function InvoiceEditorPage() {
     }
     setLineNotice(null);
     setMerged(null);
-    setLine(i, { bookId: b.id, free: false, description: b.title, unit: b.unit || 'Piece', unitPrice: String(tierPrice(s)), vatRate: String(num(b.vatRate)) });
+    setLine(i, { bookId: b.id, free: false, description: b.title, unit: b.unit || 'Piece', packSize: 1, unitPrice: String(unitPriceOf(s, priceTier, null)), vatRate: String(num(b.vatRate)) });
   };
 
   /**
@@ -217,7 +225,7 @@ export default function InvoiceEditorPage() {
    * delivered lines and lines at a different price are left for a person to look at.
    */
   const sameTerms = (a: Line, b: Line) =>
-    num(a.unitPrice) === num(b.unitPrice) && num(a.vatRate) === num(b.vatRate) && a.unit === b.unit;
+    num(a.unitPrice) === num(b.unitPrice) && num(a.vatRate) === num(b.vatRate) && a.unit === b.unit && a.packSize === b.packSize;
   const duplicates = (() => {
     const byBook = new Map<number, number[]>();
     lines.forEach((l, idx) => {
@@ -245,12 +253,12 @@ export default function InvoiceEditorPage() {
     setLineNotice(`Combined ${drop.size} duplicate line${drop.size === 1 ? '' : 's'}. Save to keep the change.`);
   };
 
-  // Units each product still needs from the shelf: what is on the lines less what has gone out.
+  // Pieces each product still needs from the shelf: what is on the lines less what has gone out.
   const needed = useMemo(() => {
     const m = new Map<number, number>();
     for (const l of lines) {
       if (l.bookId == null) continue;
-      m.set(l.bookId, (m.get(l.bookId) ?? 0) + Math.max(0, Math.round(num(l.quantity)) - Math.round(l.delivered)));
+      m.set(l.bookId, (m.get(l.bookId) ?? 0) + Math.max(0, Math.round(num(l.quantity) * l.packSize) - Math.round(l.delivered * l.packSize)));
     }
     return m;
   }, [lines]);
@@ -337,6 +345,7 @@ export default function InvoiceEditorPage() {
         bookId: l.bookId,
         description: l.description.trim(),
         unit: l.unit,
+        packSize: l.packSize,
         quantity: num(l.quantity),
         unitPrice: num(l.unitPrice),
         vatRate: num(l.vatRate),
@@ -408,7 +417,7 @@ export default function InvoiceEditorPage() {
   // The whole catalogue, what the branch has on its shelf first. Out-of-stock items are
   // flagged, not hidden: they can be invoiced, and need stock only to be delivered.
   const qtyOnInvoice = new Map<number, number>();
-  for (const l of lines) if (l.bookId != null) qtyOnInvoice.set(l.bookId, r2q((qtyOnInvoice.get(l.bookId) ?? 0) + num(l.quantity)));
+  for (const l of lines) if (l.bookId != null) qtyOnInvoice.set(l.bookId, r2q((qtyOnInvoice.get(l.bookId) ?? 0) + num(l.quantity) * l.packSize));
   const onInvoice = (bookId: number) => (qtyOnInvoice.has(bookId) ? ` · on this invoice (qty ${qtyOnInvoice.get(bookId)})` : '');
   const bookOptions = [
     { value: FREE_TEXT, label: 'Free text — type your own description (a service, delivery…)' },
@@ -691,12 +700,16 @@ export default function InvoiceEditorPage() {
                     <FormField label={i === 0 ? 'Unit' : ''}>
                       <Select2
                         value={l.unit}
-                        onChange={(v) => setLine(i, { unit: v })}
-                        options={units.options(l.unit)}
+                        onChange={(v) => chooseUnit(i, v)}
+                        options={lineUnitOptions(rowOf(l.bookId)?.book, units.options(l.unit))}
                         searchable={false}
                         disabled={fixed}
+                        ariaLabel={`Unit, line ${i + 1}`}
                       />
                     </FormField>
+                    {l.bookId != null && (
+                      <LinePackNote book={rowOf(l.bookId)?.book} unit={l.unit} size={l.packSize} quantity={l.quantity} locked={fixed} onUseCurrent={() => chooseUnit(i, l.unit)} />
+                    )}
                   </div>
                   <div className="col-span-4 lg:col-span-1">
                     <FormField label={i === 0 ? 'Unit cost' : ''} error={le.unitPrice}>

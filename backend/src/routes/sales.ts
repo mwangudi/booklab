@@ -8,6 +8,24 @@ import { actor, writeAudit } from '../lib/audit.js';
 import { CASHIER_TIERS, cashierMaxDiscountPct } from '../lib/salesPolicy.js';
 import { can } from '../middleware/permissions.js';
 import { isMockMode } from '../lib/mpesa.js';
+import { packPrice, packsByBook, recentPack, round2, sameUnit } from '../lib/packs.js';
+
+/**
+ * `quantity` is always in the product's own unit, the one stock is counted in. A line sold by
+ * the pack says so in `pack`: 2 dozen is quantity 24 with a pack of 12 at the price of one
+ * dozen, and the line costs 2 x that price, to the cent.
+ */
+const saleItemSchema = z
+  .object({
+    bookId: z.number().int(),
+    quantity: z.number().int().positive(),
+    unitPrice: z.number().nonnegative(),
+    pack: z.object({ unit: z.string().min(1).max(40), size: z.number().int().min(2).max(10_000), price: z.number().nonnegative().max(100_000_000) }).optional(),
+  })
+  .refine((i) => !i.pack || i.quantity % i.pack.size === 0, { message: 'A line sold by the pack must be whole packs.' })
+  .transform((i) => (i.pack ? { ...i, unitPrice: round2(i.pack.price / i.pack.size) } : i));
+type SaleItemInput = z.infer<typeof saleItemSchema>;
+const lineAmount = (i: SaleItemInput) => (i.pack ? (i.quantity / i.pack.size) * i.pack.price : i.quantity * i.unitPrice);
 
 const saleSchema = z.object({
   branchId: z.number().int().optional(),
@@ -16,9 +34,7 @@ const saleSchema = z.object({
   mpesaRef: z.string().optional(),
   discount: z.number().nonnegative().default(0),
   discountReason: z.string().max(190).optional(),
-  items: z
-    .array(z.object({ bookId: z.number().int(), quantity: z.number().int().positive(), unitPrice: z.number().nonnegative() }))
-    .min(1),
+  items: z.array(saleItemSchema).min(1),
   /**
    * Supplied by a till that recorded this sale offline. Replaying the same id
    * returns the sale that already exists instead of ringing it up again, so a
@@ -48,8 +64,6 @@ const paymentFixSchema = z.object({
 
 /** Who rang a sale up. Never `user: true` — that would send the password hash. */
 const SALE_USER = { select: { id: true, name: true } } as const;
-
-const round2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
 
 /** How long after ringing a sale up a cashier may reopen it in the till. */
 const REOPEN_WINDOW_MIN = 30;
@@ -191,7 +205,7 @@ export async function saleRoutes(app: FastifyInstance) {
       }
     }
 
-    const subtotal = round2(body.items.reduce((s, i) => s + i.quantity * i.unitPrice, 0));
+    const subtotal = round2(body.items.reduce((s, i) => s + lineAmount(i), 0));
     const discount = round2(Math.min(body.discount, subtotal));
     if (body.discount > subtotal + 0.01) {
       return reply.code(400).send({ error: 'The discount cannot be more than the sale total.' });
@@ -245,6 +259,8 @@ export async function saleRoutes(app: FastifyInstance) {
       select: { bookId: true, quantity: true, price: true, priceWholesale: true, priceSchool: true, costPrice: true },
     });
     const overrideByBook = new Map(overrides.map((o) => [o.bookId, o]));
+    const packs = body.items.some((i) => i.pack) ? await packsByBook(app.prisma, body.items.map((i) => i.bookId)) : null;
+    const packsChanged: Array<{ bookId: number; unit: string; size: number; price: number }> = [];
     const underpriced: string[] = [];
     const unpriced: string[] = [];
     for (const item of body.items) {
@@ -254,10 +270,27 @@ export async function saleRoutes(app: FastifyInstance) {
       // A branch price beats the catalogue at every tier; anything the branch has
       // not set falls back to the catalogue, and the tiers fall back to retail.
       const retail = Number(branchPrices?.price ?? book.unitPrice);
-      const floor =
+      const pieceFloor =
         body.priceTier === 'WHOLESALE' ? Number(branchPrices?.priceWholesale ?? book.priceWholesale ?? retail)
         : body.priceTier === 'SCHOOL' ? Number(branchPrices?.priceSchool ?? book.priceSchool ?? retail)
         : retail;
+      let floor = pieceFloor;
+      if (item.pack) {
+        const sold = item.pack;
+        const now = packs?.get(item.bookId) ?? [];
+        // An offline sale may name the unit as it was before it was renamed: the size finds it.
+        const pack = now.find((p) => sameUnit(p.unit, sold.unit) && p.size === sold.size) ?? (offline ? now.find((p) => p.size === sold.size) : undefined);
+        if (pack) floor = packPrice(pack, body.priceTier, pieceFloor);
+        else if (!offline) {
+          return reply.code(409).send({ error: `${book.title} is no longer sold as ${sold.unit} of ${sold.size}. Remove it from the cart, refresh the till and add it again.` });
+        } else {
+          // Sold while offline by a pack changed since: the goods are gone, so it is kept at the price
+          // that pack had, and flagged. A pack there is no record of is held to its pieces' price.
+          const old = await recentPack(app.prisma, item.bookId, sold.size);
+          floor = old ? packPrice(old, body.priceTier, pieceFloor) : round2(pieceFloor * sold.size);
+          packsChanged.push({ bookId: item.bookId, ...sold });
+        }
+      }
       // A floor of zero means nobody has priced this product, and the check
       // below would wave anything through — including giving it away.
       if (floor <= 0) {
@@ -265,7 +298,7 @@ export async function saleRoutes(app: FastifyInstance) {
         continue;
       }
       // Tolerate rounding noise from the client, but nothing more.
-      if (item.unitPrice < floor - 0.01) underpriced.push(`${book.title} (minimum ${floor.toFixed(2)})`);
+      if ((item.pack?.price ?? item.unitPrice) < floor - 0.01) underpriced.push(`${book.title} (minimum ${floor.toFixed(2)}${item.pack ? ` per ${item.pack.unit}` : ''})`);
     }
     if (unpriced.length > 0) {
       return reply.code(400).send({
@@ -311,6 +344,7 @@ export async function saleRoutes(app: FastifyInstance) {
               bookId: i.bookId,
               quantity: i.quantity,
               unitPrice: i.unitPrice,
+              ...(i.pack ? { packUnit: i.pack.unit, packSize: i.pack.size, packPrice: i.pack.price } : {}),
               // What this branch paid, when it has its own cost.
               costPrice: Number(overrideByBook.get(i.bookId)?.costPrice ?? bookById.get(i.bookId)?.costPrice ?? 0),
             })),
@@ -370,6 +404,7 @@ export async function saleRoutes(app: FastifyInstance) {
             quantity: i.quantity,
             unitPrice: Number(i.unitPrice),
             costPrice: Number(i.costPrice),
+            ...(i.packUnit ? { packUnit: i.packUnit, packSize: i.packSize, packPrice: Number(i.packPrice) } : {}),
           })),
         });
       }
@@ -416,6 +451,9 @@ export async function saleRoutes(app: FastifyInstance) {
     });
     if (mpesaFlag) {
       await writeAudit(app.prisma, { ...actor(req), branchId, entity: 'sale', entityId: sale.id, action: 'MPESA_REF_FLAGGED', details: { ...mpesaFlag, recordedOffline: true } });
+    }
+    if (packsChanged.length > 0) {
+      await writeAudit(app.prisma, { ...actor(req), branchId, entity: 'sale', entityId: sale.id, action: 'PACK_CHANGED_OFFLINE', details: { lines: packsChanged } });
     }
     if (oversold.length > 0) {
       await writeAudit(app.prisma, { ...actor(req), branchId, entity: 'sale', entityId: sale.id, action: 'OVERSOLD_OFFLINE', details: { lines: oversold } });
@@ -590,7 +628,9 @@ export async function saleRoutes(app: FastifyInstance) {
       mpesaRef: sale.mpesaRef,
       discount: Number(sale.discount),
       discountReason: sale.discountReason,
-      items: sale.items.map((i) => ({ bookId: i.bookId, title: i.book?.title ?? `#${i.bookId}`, sku: i.book?.sku ?? '', quantity: i.quantity, unitPrice: Number(i.unitPrice) })),
+      items: sale.items.map((i) => ({ bookId: i.bookId, title: i.book?.title ?? `#${i.bookId}`, sku: i.book?.sku ?? '', quantity: i.quantity, unitPrice: Number(i.unitPrice),
+        ...(i.packUnit ? { pack: { unit: i.packUnit, size: i.packSize, price: Number(i.packPrice) } } : {}),
+      })),
     };
   });
 

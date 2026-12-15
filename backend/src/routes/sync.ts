@@ -6,6 +6,7 @@ import { authGuard, requireRole } from '../middleware/authGuard.js';
 import { auditRequest, writeAudit } from '../lib/audit.js';
 import { highestInSeries, isRef, newRef } from '../lib/docNumber.js';
 import { kenyaYear } from './invoices.js';
+import { PACK_FIELDS, round2 } from '../lib/packs.js';
 
 /**
  * Sync engine (cloud master side).
@@ -183,7 +184,7 @@ export async function syncRoutes(app: FastifyInstance) {
     const serverTime = new Date().toISOString();
     const branchId = tokenBranchId(req);
 
-    const [branches, books, users, stock, customers, suppliers, permissions, units] = await Promise.all([
+    const [branches, books, users, stock, customers, suppliers, permissions, units, packs] = await Promise.all([
       app.prisma.branch.findMany({ where, take, orderBy: { updatedAt: 'asc' } }),
       app.prisma.book.findMany({ where, take, orderBy: { updatedAt: 'asc' } }),
       app.prisma.user.findMany({ where, take, orderBy: { updatedAt: 'asc' }, include: { branch: { select: { uuid: true } } } }),
@@ -202,8 +203,10 @@ export async function syncRoutes(app: FastifyInstance) {
       app.prisma.userPermission.findMany({ where: branchId == null ? {} : { user: { branchId } }, include: { user: { select: { uuid: true } } } }),
       // Units of measure, whole every time: a short list, and a removal must reach the laptop too.
       app.prisma.unit.findMany({ orderBy: { id: 'asc' }, select: { name: true } }),
+      app.prisma.productPack.findMany({ orderBy: { id: 'asc' }, select: { ...PACK_FIELDS, book: { select: { uuid: true } } } }),
     ]);
 
+    const text = (v: unknown) => (v == null ? null : String(v));
     const complete = [branches, books, users, customers, suppliers].every((rows) => rows.length < take);
     const series = await laptopSeries(app.prisma, code, branchId);
     if (!complete) req.log.warn({ take }, 'sync pull hit its row cap; the laptop will not advance its cursor');
@@ -241,6 +244,8 @@ export async function syncRoutes(app: FastifyInstance) {
         })),
         permission: permissions.map((p) => ({ userUuid: p.user.uuid, capability: p.capability, allowed: p.allowed, expiresAt: p.expiresAt })),
         unit: units,
+        // Whole every time, so a pack removed here goes there too, and a laptop updated later misses none.
+        pack: packs.map(({ book, ...p }) => ({ bookUuid: book.uuid, unit: p.unit, size: p.size, price: text(p.price), priceWholesale: text(p.priceWholesale), priceSchool: text(p.priceSchool) })),
         supplier: suppliers.map((s) => ({
           uuid: s.uuid, ref: s.ref, name: s.name, contactPerson: s.contactPerson, phone: s.phone, email: s.email,
           address: s.address, kraPin: s.kraPin, paymentTermsDays: s.paymentTermsDays, openingBalance: String(s.openingBalance),
@@ -286,6 +291,9 @@ async function ingestEvent(tx: Tx, entity: (typeof EVENT_ENTITIES)[number], uuid
   return ingestExpense(tx, uuid, data, allowed);
 }
 
+/** A line's pack size as a laptop sent it; 1 from a laptop not yet updated, which counted every unit as one. */
+const packSizeOf = (it: { packSize?: unknown }) => (Number.isInteger(it.packSize) && Number(it.packSize) > 1 ? Number(it.packSize) : 1);
+
 async function ingestSale(tx: Tx, uuid: string, data: Record<string, any>, allowed: number | null): Promise<IngestResult> {
   if (await tx.sale.findUnique({ where: { uuid }, select: { id: true } })) return 'duplicate';
   const branchId = await idByUuid(tx, 'branch', data.branchUuid);
@@ -294,11 +302,14 @@ async function ingestSale(tx: Tx, uuid: string, data: Record<string, any>, allow
   if (userId == null) throw new Error('Unknown userUuid');
   assertBranch(allowed, branchId);
 
-  const items: Array<{ uuid?: string; bookId: number; quantity: number; unitPrice: number; costPrice: number }> = [];
+  const items: Array<{ uuid?: string; bookId: number; quantity: number; unitPrice: number; costPrice: number; pack: { packUnit: string; packSize: number; packPrice: number } | null }> = [];
   for (const it of Array.isArray(data.items) ? data.items : []) {
     const bookId = await idByUuid(tx, 'book', it.bookUuid);
     if (bookId == null) throw new Error(`Unknown bookUuid: ${it.bookUuid}`);
-    items.push({ uuid: it.uuid, bookId, quantity: it.quantity, unitPrice: it.unitPrice, costPrice: it.costPrice ?? 0 });
+    items.push({ uuid: it.uuid, bookId, quantity: it.quantity, unitPrice: it.unitPrice, costPrice: it.costPrice ?? 0,
+      // `quantity` is in pieces whatever it was sold by; the pack only says how it was priced.
+      pack: it.packUnit && packSizeOf(it) > 1 && it.packPrice != null ? { packUnit: String(it.packUnit).slice(0, 40), packSize: packSizeOf(it), packPrice: Number(it.packPrice) } : null,
+    });
   }
 
   // A laptop only sees its own sales, so the same M-Pesa code used at two branches is
@@ -318,7 +329,7 @@ async function ingestSale(tx: Tx, uuid: string, data: Record<string, any>, allow
       priceTier: data.priceTier ?? 'RETAIL',
       mpesaRef,
       createdAt: data.createdAt ? new Date(data.createdAt) : undefined,
-      items: { create: items.map((r) => ({ uuid: r.uuid, bookId: r.bookId, quantity: r.quantity, unitPrice: r.unitPrice, costPrice: r.costPrice })) },
+      items: { create: items.map((r) => ({ uuid: r.uuid, bookId: r.bookId, quantity: r.quantity, unitPrice: r.unitPrice, costPrice: r.costPrice, ...(r.pack ?? {}) })) },
     },
   });
   // The goods have already left the branch, so a shortfall is recorded, not refused.
@@ -495,7 +506,7 @@ async function ingestInvoice(tx: Tx, uuid: string, data: Record<string, any>, al
     const bookId = it.bookUuid ? await idByUuid(tx, 'book', it.bookUuid) : null;
     await tx.invoiceItem.create({
       data: {
-        uuid: it.uuid, invoiceId: inv.id, bookId, description: it.description, unit: it.unit ?? 'Piece',
+        uuid: it.uuid, invoiceId: inv.id, bookId, description: it.description, unit: it.unit ?? 'Piece', packSize: packSizeOf(it),
         quantity: it.quantity, unitPrice: it.unitPrice, vatRate: it.vatRate ?? 0,
         netAmount: it.netAmount ?? 0, vatAmount: it.vatAmount ?? 0, total: it.total ?? 0,
         // A laptop not yet updated sends no deliveredQty: its delivered invoices went out in full.
@@ -525,6 +536,7 @@ const quotationEvent = z.object({
     bookUuid: z.string().nullish(),
     description: z.string().min(1).max(190),
     unit: z.string().min(1).max(40).catch('Piece'),
+    packSize: z.number().int().min(1).catch(1),
     quantity: z.number().nonnegative().max(1_000_000),
     unitPrice: z.number().nonnegative().max(100_000_000),
     sortOrder: z.number().int().optional(),
@@ -554,7 +566,7 @@ async function ingestQuotation(tx: Tx, uuid: string, raw: Record<string, any>, a
     const total = Math.round((it.quantity * it.unitPrice + Number.EPSILON) * 100) / 100;
     if (total > 9_000_000_000) throw new Error('Invalid quotation: a line total is too large');
     lines.push({
-      uuid: it.uuid, bookId, description: it.description, unit: it.unit,
+      uuid: it.uuid, bookId, description: it.description, unit: it.unit, packSize: it.packSize,
       quantity: it.quantity, unitPrice: it.unitPrice, vatRate: 0, netAmount: total, vatAmount: 0, total, sortOrder: it.sortOrder ?? i,
     });
   }
@@ -631,17 +643,18 @@ async function ingestGoodsReceipt(tx: Tx, uuid: string, data: Record<string, any
     if (bookId == null) throw new Error(`Unknown bookUuid: ${it.bookUuid}`);
     await tx.goodsReceiptItem.create({
       data: {
-        uuid: it.uuid, receiptId: grn.id, bookId, description: it.description, unit: it.unit ?? 'Piece',
+        uuid: it.uuid, receiptId: grn.id, bookId, description: it.description, unit: it.unit ?? 'Piece', packSize: packSizeOf(it),
         quantity: it.quantity, unitCost: it.unitCost ?? 0, total: it.total ?? 0, sortOrder: it.sortOrder ?? i,
       },
     });
     // Posting set the branch's own cost on the laptop. Mirror it here the first time
     // the receipt arrives posted, or the next pull would put the old cost back.
-    if (fields.status === 'POSTED' && prior?.status !== 'POSTED' && Number(it.unitCost) > 0) {
+    const pieceCost = round2(Number(it.unitCost ?? 0) / packSizeOf(it));
+    if (fields.status === 'POSTED' && prior?.status !== 'POSTED' && pieceCost > 0) {
       await tx.stock.upsert({
         where: { branchId_bookId: { branchId, bookId } },
-        create: { branchId, bookId, quantity: 0, costPrice: it.unitCost },
-        update: { costPrice: it.unitCost },
+        create: { branchId, bookId, quantity: 0, costPrice: pieceCost },
+        update: { costPrice: pieceCost },
       });
     }
   }

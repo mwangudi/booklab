@@ -113,6 +113,17 @@ export async function pullMaster(branch: PrismaClient, cloudBase: string, token:
     counts.unit = data.entities.unit.length;
   }
 
+  // Packs arrive whole as well (an empty list means none); older servers send nothing: keep ours.
+  if (Array.isArray(data.entities.pack)) {
+    const ids = new Map((await branch.book.findMany({ select: { id: true, uuid: true } })).map((b) => [b.uuid, b.id]));
+    const rows = data.entities.pack.flatMap((p) => {
+      const bookId = ids.get(p.bookUuid);
+      return bookId == null ? [] : [{ bookId, unit: p.unit, size: p.size, price: p.price, priceWholesale: p.priceWholesale, priceSchool: p.priceSchool }];
+    });
+    await branch.$transaction([branch.productPack.deleteMany({}), ...rows.map((r) => branch.productPack.create({ data: r }))]);
+    counts.pack = rows.length;
+  }
+
   for (const c of data.entities.customer ?? []) {
     // The cloud's link code, unless a different local customer already holds it.
     const refHolder = isRef(c.ref) ? await branch.customer.findUnique({ where: { ref: c.ref }, select: { uuid: true } }) : null;
