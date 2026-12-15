@@ -622,6 +622,7 @@ export async function buildQuotation(q: QuotationInput): Promise<{ blob: Blob; f
   doc.setTextColor(...TEXT_RGB);
   const terms = [
     `This quotation is valid until ${dmy(valid)}.`,
+    ...(vatShown ? [q.vatMode === 'INCLUSIVE' ? 'Unit prices include VAT.' : 'Unit prices exclude VAT, which is added in the totals.'] : []),
     'Items are supplied subject to availability at the time of order.',
     'To accept, sign and stamp below, or reply with your order quoting the quotation number.',
   ];

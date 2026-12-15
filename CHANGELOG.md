@@ -3,6 +3,16 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-15 — VAT on quotations
+
+- The quotation form has the invoice's VAT section again: charge VAT or not, prices exclusive or
+  inclusive of VAT, and a VAT % per item (from the product, changeable; 0 exempts the line). The
+  printed quotation shows the VAT % column, subtotal and VAT when it is charged.
+- Unlike an invoice, a new quotation starts with VAT off even when the customer is set to charge
+  it; tick the box to add it. Quotations already saved stay without VAT.
+- Quotations made on branch laptops carry their VAT to the main system.
+- Fixed: the product form's VAT rate was not being saved, so every product stayed at 16%.
+
 ## 2026-12-15 — Packs (dozens, boxes, bundles)
 
 - A product can also be sold by the pack. On the product form, "Also sold by the pack" takes the

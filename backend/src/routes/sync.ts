@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { authGuard, requireRole } from '../middleware/authGuard.js';
 import { auditRequest, writeAudit } from '../lib/audit.js';
 import { highestInSeries, isRef, newRef } from '../lib/docNumber.js';
-import { kenyaYear } from './invoices.js';
+import { kenyaYear, priceLines } from './invoices.js';
 import { PACK_FIELDS, round2 } from '../lib/packs.js';
 
 /**
@@ -529,6 +529,9 @@ const quotationEvent = z.object({
   issueDate: z.coerce.date().optional(),
   validDays: z.number().int().min(1).max(365).catch(30),
   notes: z.string().max(2000).nullish(),
+  // A laptop not yet updated sends none of the VAT fields: its quotations have no VAT.
+  chargeVat: z.boolean().default(false),
+  vatMode: z.enum(['EXCLUSIVE', 'INCLUSIVE']).default('EXCLUSIVE'),
   createdAt: z.coerce.date().optional(),
   deletedAt: z.coerce.date().nullish(),
   items: z.array(z.object({
@@ -539,14 +542,14 @@ const quotationEvent = z.object({
     packSize: z.number().int().min(1).catch(1),
     quantity: z.number().nonnegative().max(1_000_000),
     unitPrice: z.number().nonnegative().max(100_000_000),
+    vatRate: z.number().min(0).max(100).default(0),
     sortOrder: z.number().int().optional(),
   })).max(2000),
 });
 
 /**
  * A quotation made on a laptop: upserted by uuid with its lines replaced, like an invoice.
- * No VAT, as on the main system; line totals are worked out here as quantity × price
- * (the same sum the main system's quotation pricing does).
+ * Amounts are worked out here, by the same pricing the main system uses, not taken from the laptop.
  */
 async function ingestQuotation(tx: Tx, uuid: string, raw: Record<string, any>, allowed: number | null): Promise<IngestResult> {
   const parsed = quotationEvent.safeParse(raw);
@@ -560,17 +563,13 @@ async function ingestQuotation(tx: Tx, uuid: string, raw: Record<string, any>, a
   const customerId = await idByUuid(tx, 'customer', data.customerUuid);
   if (customerId == null) throw new Error('Unknown customerUuid');
 
+  const priced = priceLines(data.items, data.vatMode, data.chargeVat);
   const lines = [];
   for (const [i, it] of data.items.entries()) {
     const bookId = it.bookUuid ? await idByUuid(tx, 'book', it.bookUuid) : null;
-    const total = Math.round((it.quantity * it.unitPrice + Number.EPSILON) * 100) / 100;
-    if (total > 9_000_000_000) throw new Error('Invalid quotation: a line total is too large');
-    lines.push({
-      uuid: it.uuid, bookId, description: it.description, unit: it.unit, packSize: it.packSize,
-      quantity: it.quantity, unitPrice: it.unitPrice, vatRate: 0, netAmount: total, vatAmount: 0, total, sortOrder: it.sortOrder ?? i,
-    });
+    if (priced.lines[i].total > 9_000_000_000) throw new Error('Invalid quotation: a line total is too large');
+    lines.push({ ...priced.lines[i], uuid: it.uuid, bookId, sortOrder: it.sortOrder ?? i });
   }
-  const total = Math.round((lines.reduce((t, l) => t + l.total, 0) + Number.EPSILON) * 100) / 100;
   const fields = {
     number: data.number,
     customerId,
@@ -580,11 +579,11 @@ async function ingestQuotation(tx: Tx, uuid: string, raw: Record<string, any>, a
     issueDate: data.issueDate,
     validDays: data.validDays,
     notes: data.notes ?? null,
-    chargeVat: false,
-    vatMode: 'EXCLUSIVE' as const,
-    subtotal: total,
-    vatTotal: 0,
-    total,
+    chargeVat: data.chargeVat,
+    vatMode: data.vatMode,
+    subtotal: priced.subtotal,
+    vatTotal: priced.vatTotal,
+    total: priced.total,
     deletedAt: data.deletedAt ?? null,
   };
   // The link code never changes once set here; otherwise the laptop's if free, else a new one.

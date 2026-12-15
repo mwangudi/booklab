@@ -31,6 +31,7 @@ const bookSchema = z.object({
   priceWholesale: z.number().nonnegative().nullable().optional(),
   priceSchool: z.number().nonnegative().nullable().optional(),
   costPrice: z.number().nonnegative(),
+  vatRate: z.number().min(0).max(100).optional(),
   /** The packs it is also sold in; sent whole, and left alone when absent. */
   packs: z.array(packSchema).max(10).optional(),
 });

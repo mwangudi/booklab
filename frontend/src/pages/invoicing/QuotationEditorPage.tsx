@@ -28,6 +28,8 @@ interface Line {
   packSize: number;
   quantity: string;
   unitPrice: string;
+  /** VAT % typed or saved on this line; null follows the product's own rate. */
+  vatRate: string | null;
 }
 
 /** The picker's "type your own" choice. */
@@ -35,7 +37,7 @@ const FREE_TEXT = '__free__';
 const r2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
 let lastUid = 0;
 const nextUid = () => ++lastUid;
-const blankLine = (): Line => ({ uid: nextUid(), bookId: null, description: '', unit: 'Piece', packSize: 1, quantity: '1', unitPrice: '0' });
+const blankLine = (): Line => ({ uid: nextUid(), bookId: null, description: '', unit: 'Piece', packSize: 1, quantity: '1', unitPrice: '0', vatRate: null });
 
 export const QUOTATION_STATUS_LABEL: Record<QuotationStatus, string> = {
   DRAFT: 'Draft',
@@ -88,6 +90,11 @@ export default function QuotationEditorPage() {
   const [issueDate, setIssueDate] = useState(today());
   const [validDays, setValidDays] = useState('30');
   const [status, setStatus] = useState<QuotationStatus>('DRAFT');
+  // Off until ticked, whatever the customer is set to: the shop mostly quotes without VAT.
+  const [chargeVat, setChargeVat] = useState(false);
+  const [vatMode, setVatMode] = useState<'EXCLUSIVE' | 'INCLUSIVE'>('EXCLUSIVE');
+  /** Chosen by hand, so picking another customer no longer changes it. */
+  const [vatModeChosen, setVatModeChosen] = useState(false);
   const [priceTier, setPriceTier] = useState('SCHOOL');
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<Line[]>([blankLine()]);
@@ -130,6 +137,8 @@ export default function QuotationEditorPage() {
     setIssueDate(quotation.issueDate.slice(0, 10));
     setValidDays(String(quotation.validDays));
     setStatus(quotation.status);
+    setChargeVat(quotation.chargeVat);
+    setVatMode(quotation.vatMode);
     setPriceTier(quotation.priceTier);
     setNotes(quotation.notes ?? '');
     setLines(
@@ -142,9 +151,16 @@ export default function QuotationEditorPage() {
         packSize: i.packSize ?? 1,
         quantity: String(num(i.quantity)),
         unitPrice: String(num(i.unitPrice)),
+        // Lines saved without VAT hold 0%, which says nothing about the product's rate.
+        vatRate: quotation.chargeVat ? String(num(i.vatRate)) : null,
       })),
     );
   }, [quotation]);
+
+  // A new quotation takes how the customer's prices are quoted (VAT on top, or included).
+  useEffect(() => {
+    if (!isEdit && customer && !vatModeChosen) setVatMode(customer.vatMode);
+  }, [customer, isEdit, vatModeChosen]);
 
   const setLine = (i: number, patch: Partial<Line>) => setLines((p) => p.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
 
@@ -153,6 +169,17 @@ export default function QuotationEditorPage() {
     if (bookId == null) return undefined;
     const b = shelfByBook.get(bookId) ? undefined : catalogueBooks?.find((x) => x.id === bookId);
     return shelfByBook.get(bookId) ?? (b ? ({ bookId: b.id, quantity: 0, price: null, book: b } as unknown as Stock) : undefined);
+  };
+
+  /**
+   * A line's VAT %: its own, else the product's; 16 for free text. Blank while the product is not
+   * loaded (or is archived): it must be known or typed before saving, never guessed at 16.
+   */
+  const rateOf = (l: Line): string => {
+    if (l.vatRate != null) return l.vatRate;
+    if (l.bookId == null) return '16';
+    const rate = rowOf(l.bookId)?.book.vatRate;
+    return rate == null ? '' : String(num(rate));
   };
 
   /** Changing the unit brings its pack size and price, when the product is sold by it. */
@@ -165,7 +192,7 @@ export default function QuotationEditorPage() {
 
   /** Picking a product fills its description, unit and price; picking one already listed adds to that line. */
   const chooseBook = (i: number, value: string) => {
-    if (value === FREE_TEXT) return setLine(i, { bookId: null, free: true, description: '' });
+    if (value === FREE_TEXT) return setLine(i, { bookId: null, free: true, description: '', vatRate: null });
     if (!value) return setLine(i, { bookId: null, free: false, description: '' });
     const s = rowOf(Number(value));
     if (!s) return;
@@ -181,11 +208,11 @@ export default function QuotationEditorPage() {
     }
     setNotice(null);
     setMerged(null);
-    setLine(i, { bookId: b.id, free: false, description: b.title, unit: b.unit || 'Piece', packSize: 1, unitPrice: String(unitPriceOf(s, priceTier, null)) });
+    setLine(i, { bookId: b.id, free: false, description: b.title, unit: b.unit || 'Piece', packSize: 1, unitPrice: String(unitPriceOf(s, priceTier, null)), vatRate: null });
   };
 
   /** Products on more than one line at the same price and unit, which can become one line. */
-  const sameTerms = (a: Line, b: Line) => num(a.unitPrice) === num(b.unitPrice) && a.unit === b.unit && a.packSize === b.packSize;
+  const sameTerms = (a: Line, b: Line) => num(a.unitPrice) === num(b.unitPrice) && a.unit === b.unit && a.packSize === b.packSize && (!chargeVat || num(rateOf(a)) === num(rateOf(b)));
   const groups = (() => {
     const byBook = new Map<number, number[]>();
     lines.forEach((l, idx) => l.bookId != null && byBook.set(l.bookId, [...(byBook.get(l.bookId) ?? []), idx]));
@@ -206,14 +233,27 @@ export default function QuotationEditorPage() {
     setNotice(`Combined ${drop.size} duplicate line${drop.size === 1 ? '' : 's'}. Save to keep the change.`);
   };
 
-  // Quotations carry no VAT: the total is quantity × price.
-  const total = useMemo(() => lines.reduce((t, l) => t + num(l.quantity) * num(l.unitPrice), 0), [lines]);
+  // Rounded line by line, as the server does, so the total shown is the total saved.
+  const computed = (() => {
+    let net = 0;
+    let vat = 0;
+    for (const l of lines) {
+      const rate = chargeVat ? num(rateOf(l)) : 0;
+      const raw = r2(num(l.quantity) * num(l.unitPrice));
+      const lineNet = rate > 0 && vatMode === 'INCLUSIVE' ? r2(raw / (1 + rate / 100)) : raw;
+      net += lineNet;
+      vat += rate === 0 ? 0 : vatMode === 'INCLUSIVE' ? r2(raw - lineNet) : r2(lineNet * (rate / 100));
+    }
+    return { net, vat, total: net + vat };
+  })();
 
   const payload = (nextStatus: QuotationStatus) => ({
     customerId,
     branchId,
     priceTier,
     status: nextStatus,
+    chargeVat,
+    vatMode,
     issueDate,
     validDays: Math.min(365, Math.max(1, Math.round(num(validDays)) || 30)),
     notes: notes.trim() || null,
@@ -226,7 +266,7 @@ export default function QuotationEditorPage() {
         packSize: l.packSize,
         quantity: num(l.quantity),
         unitPrice: num(l.unitPrice),
-        vatRate: 0,
+        vatRate: chargeVat ? num(rateOf(l)) : 0,
       })),
   });
 
@@ -245,7 +285,7 @@ export default function QuotationEditorPage() {
     };
     const anyDescribed = lines.some((l) => l.description.trim());
     const items = lines.map((l, i) => {
-      const e: { description?: string; quantity?: string; unitPrice?: string } = {};
+      const e: { description?: string; quantity?: string; unitPrice?: string; vatRate?: string } = {};
       if (!l.description.trim()) {
         // A blank line is left out when saving, unless there is nothing else on the quotation.
         if (strict && !anyDescribed && i === 0) e.description = 'Pick a product or type a description.';
@@ -253,6 +293,8 @@ export default function QuotationEditorPage() {
       }
       if (!isNum(l.quantity) ? strict : num(l.quantity) <= 0) e.quantity = 'More than 0';
       if (!isNum(l.unitPrice) ? strict : num(l.unitPrice) < 0) e.unitPrice = '0 or more';
+      const rate = rateOf(l);
+      if (chargeVat && (!isNum(rate) ? strict : num(rate) < 0 || num(rate) > 100)) e.vatRate = '0 to 100';
       return e;
     });
     const any = Object.values(fields).some(Boolean) || items.some((e) => Object.keys(e).length > 0);
@@ -486,6 +528,40 @@ export default function QuotationEditorPage() {
         </div>
       </Card>
 
+      <Card className="p-4 space-y-4">
+        <SectionTitle>VAT</SectionTitle>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 items-start">
+          <label className="flex items-start gap-2 text-sm text-foreground">
+            <input type="checkbox" checked={chargeVat} onChange={(e) => setChargeVat(e.target.checked)} disabled={readOnly} className="h-4 w-4 mt-0.5 rounded border-border" />
+            <span>
+              Charge VAT on this quotation
+              <span className="block text-xs text-muted-foreground">
+                {customer ? `${customer.name} is set to ${customer.chargeVat ? 'charge' : 'not charge'} VAT. ` : ''}Off unless you tick it.
+              </span>
+            </span>
+          </label>
+          <FormField label="Prices are">
+            <Select2
+              value={vatMode}
+              onChange={(v) => {
+                setVatModeChosen(true);
+                setVatMode(v as 'EXCLUSIVE' | 'INCLUSIVE');
+              }}
+              options={[
+                { value: 'EXCLUSIVE', label: 'Exclusive of VAT (add on top)' },
+                { value: 'INCLUSIVE', label: 'Inclusive of VAT' },
+              ]}
+              searchable={false}
+              disabled={readOnly || !chargeVat}
+            />
+          </FormField>
+          <div className="text-xs text-muted-foreground sm:col-span-2 lg:col-span-2">
+            The rate is per item, so zero-rated goods such as printed books can sit on the same quotation as
+            standard-rated stationery. Set an item&apos;s VAT to 0 to exempt just that line.
+          </div>
+        </div>
+      </Card>
+
       {needsBranch ? (
         <Card className="p-4">
           <Alert tone="blue">Choose the branch first. Items are priced from that branch&apos;s stock.</Alert>
@@ -514,7 +590,7 @@ export default function QuotationEditorPage() {
                 data-line={l.uid}
                 className={`grid grid-cols-12 gap-2 items-start rounded-lg border p-2.5 transition-[background-color,border-color,box-shadow] duration-700 ${glow ? 'border-primary bg-primary/10 ring-2 ring-primary/60' : 'border-border'}`}
               >
-                <div className="col-span-12 lg:col-span-6">
+                <div className={`col-span-12 ${chargeVat ? 'lg:col-span-5' : 'lg:col-span-6'}`}>
                   <FormField label={i === 0 ? 'Item description' : ''} error={le.description}>
                     {l.bookId == null && l.free ? (
                       <div className="flex items-center gap-2">
@@ -572,6 +648,13 @@ export default function QuotationEditorPage() {
                     <Input type="number" min="0" step="0.01" value={l.unitPrice} onChange={(e) => setLine(i, { unitPrice: e.target.value })} className="font-mono" disabled={readOnly} aria-label={`Unit price, line ${i + 1}`} />
                   </FormField>
                 </div>
+                {chargeVat && (
+                  <div className="col-span-4 lg:col-span-1">
+                    <FormField label={i === 0 ? 'VAT %' : ''} error={le.vatRate}>
+                      <Input type="number" min="0" max="100" step="0.5" value={rateOf(l)} onChange={(e) => setLine(i, { vatRate: e.target.value })} className="font-mono" disabled={readOnly} aria-label={`VAT %, line ${i + 1}`} />
+                    </FormField>
+                  </div>
+                )}
                 {/* Same label + input-height box as the fields, so these line up with the inputs. */}
                 <div className="col-span-6 lg:col-span-1 text-right">
                   <FormField label={i === 0 ? 'Total' : ''}>
@@ -615,9 +698,17 @@ export default function QuotationEditorPage() {
 
           <div className="flex justify-end">
             <div className="w-full sm:w-72 space-y-1 border-t border-border pt-3 text-sm">
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Subtotal (net)</span>
+                <span className="font-mono">{money(computed.net)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">VAT</span>
+                <span className="font-mono">{chargeVat ? money(computed.vat) : 'Not charged'}</span>
+              </div>
               <div className="flex justify-between text-base font-semibold border-t border-border pt-2">
                 <span>Total</span>
-                <span className="font-mono">{money(total)}</span>
+                <span className="font-mono">{money(computed.total)}</span>
               </div>
             </div>
           </div>

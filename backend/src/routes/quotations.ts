@@ -3,9 +3,10 @@ import { z } from 'zod';
 import { authGuard, branchScope, isAdmin, ownsBranchRecord } from '../middleware/authGuard.js';
 import { requireAnyCapability, requireCapability } from '../middleware/permissions.js';
 import { auditRequest } from '../lib/audit.js';
+import { asVatMode } from '../lib/enums.js';
 import { SYNC_ROLE, queueQuotation } from '../lib/outbox.js';
 import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries } from '../lib/docNumber.js';
-import { cashierPriceProblem, itemFields, kenyaYear, lineTotalFits, priceLines, withFreshNumber, type LineInput } from './invoices.js';
+import { cashierPriceProblem, itemFields, kenyaYear, lineTotalFits, priceLines, withFreshNumber } from './invoices.js';
 import { mergedProductProblem } from '../lib/mergedProducts.js';
 import { withPackSizes } from '../lib/packs.js';
 
@@ -41,14 +42,6 @@ const listQuerySchema = z.object({
 
 const n = (v: unknown) => Number(v ?? 0);
 
-/**
- * Quotations carry no VAT (the shop's choice): every line is priced at 0%, so the total
- * is quantity × price. chargeVat/vatMode sent by a client are accepted but ignored.
- */
-function priceQuotation(items: LineInput[]) {
-  return priceLines(items.map((i) => ({ ...i, vatRate: 0 })), 'EXCLUSIVE', false);
-}
-const NO_VAT = { chargeVat: false, vatMode: 'EXCLUSIVE' as const };
 /** Why the products or branch named are not usable, or null when they are. */
 async function referenceProblem(
   prisma: FastifyInstance['prisma'],
@@ -144,7 +137,11 @@ export async function quotationRoutes(app: FastifyInstance) {
     if (refs) return reply.code(400).send({ error: refs });
 
     const items = await withPackSizes(app.prisma, body.items);
-    const priced = priceQuotation(items);
+    // VAT is off unless asked for: the customer's own setting is not applied by itself, as most
+    // customers are set to charge VAT while the shop rarely quotes with it.
+    const chargeVat = body.chargeVat ?? false;
+    const vatMode = asVatMode(body.vatMode ?? customer.vatMode);
+    const priced = priceLines(items, vatMode, chargeVat);
     // As with invoices, a manager quotes for their own branch; only an admin picks another.
     const branchId = isAdmin(req) ? body.branchId ?? req.user.branchId ?? null : req.user.branchId ?? null;
     if (req.user.role === 'CASHIER') {
@@ -162,7 +159,8 @@ export async function quotationRoutes(app: FastifyInstance) {
           branchId,
           status: body.status ?? 'DRAFT',
           priceTier: body.priceTier,
-          ...NO_VAT,
+          chargeVat,
+          vatMode,
           issueDate: body.issueDate ? new Date(body.issueDate) : new Date(),
           validDays: body.validDays ?? 30,
           notes: body.notes ?? null,
@@ -179,7 +177,7 @@ export async function quotationRoutes(app: FastifyInstance) {
     }));
     await auditRequest(app.prisma, req, {
       entity: 'quotation', entityId: created.id, branchId: created.branchId, action: 'CREATE',
-      details: { number: created.number, customer: customer.name, total: priced.total, lines: priced.lines.length },
+      details: { number: created.number, customer: customer.name, total: priced.total, vat: priced.vatTotal, lines: priced.lines.length },
     });
     return reply.code(201).send(created);
   });
@@ -194,14 +192,24 @@ export async function quotationRoutes(app: FastifyInstance) {
       if (!c || c.deletedAt) return reply.code(400).send({ error: 'Choose a valid customer.' });
     }
     if (body.items !== undefined && body.items.length === 0) return reply.code(400).send({ error: 'Add at least one item.' });
+    // A page opened before quotations had VAT sends its lines without any; saving them would drop the VAT.
+    if (before.chargeVat && body.items && body.chargeVat === undefined) {
+      return reply.code(409).send({ error: 'This quotation has VAT, which this page is too old to show. Refresh the page and try again.' });
+    }
+    // Lines saved without VAT hold no rate to turn it on with.
+    if (body.chargeVat && !before.chargeVat && !body.items) {
+      return reply.code(400).send({ error: 'Send the items with their VAT rates to charge VAT.' });
+    }
     const refs = await referenceProblem(app.prisma, body.items, isAdmin(req) ? body.branchId : null);
     if (refs) return reply.code(400).send({ error: refs });
 
+    const chargeVat = body.chargeVat ?? before.chargeVat;
+    const vatMode = asVatMode(body.vatMode ?? before.vatMode);
     const branchId = body.branchId !== undefined && isAdmin(req) ? body.branchId : before.branchId;
     const priceTier = body.priceTier ?? before.priceTier;
     const items = body.items ? await withPackSizes(app.prisma, body.items, before.items) : undefined;
-    // A quotation saved with VAT before VAT was dropped is repriced without it on its next save.
-    const source = items ?? (before.chargeVat || n(before.vatTotal) > 0
+    // Changing the VAT terms reprices the saved lines even when the lines are not resent.
+    const source = items ?? (chargeVat !== before.chargeVat || vatMode !== before.vatMode
       ? before.items.map((i) => ({ bookId: i.bookId, description: i.description, unit: i.unit, packSize: i.packSize, quantity: n(i.quantity), unitPrice: n(i.unitPrice), vatRate: n(i.vatRate) }))
       : null);
     // A cashier's prices are checked against the tier whenever the lines or the tier change.
@@ -212,7 +220,7 @@ export async function quotationRoutes(app: FastifyInstance) {
       const problem = await cashierPriceProblem(app.prisma, branchId, priceTier, toCheck);
       if (problem) return reply.code(400).send({ error: problem });
     }
-    const priced = source ? priceQuotation(source) : null;
+    const priced = source ? priceLines(source, vatMode, chargeVat) : null;
 
     const updated = await app.prisma.$transaction(async (tx) => {
       if (priced) {
@@ -226,7 +234,8 @@ export async function quotationRoutes(app: FastifyInstance) {
           ...(body.branchId !== undefined && isAdmin(req) ? { branchId: body.branchId } : {}),
           ...(body.priceTier !== undefined ? { priceTier: body.priceTier } : {}),
           ...(body.status !== undefined ? { status: body.status } : {}),
-          ...NO_VAT,
+          chargeVat,
+          vatMode,
           ...(body.issueDate !== undefined ? { issueDate: new Date(body.issueDate) } : {}),
           ...(body.validDays !== undefined ? { validDays: body.validDays } : {}),
           ...(body.notes !== undefined ? { notes: body.notes } : {}),
@@ -238,7 +247,7 @@ export async function quotationRoutes(app: FastifyInstance) {
     });
     await auditRequest(app.prisma, req, {
       entity: 'quotation', entityId: before.id, branchId: updated.branchId, action: 'UPDATE',
-      details: { number: updated.number, status: updated.status, total: n(updated.total), totalBefore: n(before.total) },
+      details: { number: updated.number, status: updated.status, total: n(updated.total), totalBefore: n(before.total), vat: n(updated.vatTotal) },
     });
     return updated;
   });
