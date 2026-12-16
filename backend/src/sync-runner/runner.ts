@@ -192,12 +192,12 @@ export async function pullMaster(branch: PrismaClient, cloudBase: string, token:
   // Move the cursor only when the cloud sent everything; otherwise the rest would be skipped.
   if (data.complete === false) {
     console.error('[sync] the cloud sent only part of the changes (row cap reached); keeping the old cursor');
-    return { counts, serverTime: data.serverTime };
+    return { counts, complete: false, serverTime: data.serverTime };
   }
   await branch.syncState.upsert({
     where: { entity: 'master' },
     create: { entity: 'master', lastPulledAt: new Date(data.serverTime) },
     update: { lastPulledAt: new Date(data.serverTime) },
   });
-  return { counts, serverTime: data.serverTime };
+  return { counts, complete: true, serverTime: data.serverTime };
 }

@@ -159,6 +159,10 @@ coming back should be re-issued rather than left revoked.
 1. `SYNC_ROLE=branch` makes every write also append a portable event to the **Outbox**.
 2. The **sync runner** (`npm run sync`, or the `PharmaBranch*`-style services) loops:
    `pushOutbox()` then `pullMaster()`.
+   **Sync now** in the app's top bar (laptops only) asks for a round at once. The app and the
+   runner are separate processes and share two `SyncState` rows, `sync:request` and
+   `sync:status`; the runner looks for a request every second between rounds
+   (`src/lib/syncStatus.ts`). Only the runner ever syncs.
 3. **Offline auth**: pulled users include their bcrypt `passwordHash`, so the existing
    login flow authenticates locally with no internet.
 4. **The branch serves the web app itself.** There is no nginx on a branch laptop,

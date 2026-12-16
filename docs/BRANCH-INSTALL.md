@@ -374,6 +374,9 @@ The master pull has not run. Check `SYNC_TOKEN` is set and not revoked, that
 `backend\logs\BookshopBranchSync.err.log`.
 
 ### Sales are not reaching the cloud
+Press **Sync now** in the top bar: it says whether the connection, the token or an item is the
+problem. If it says the sync has not finished after a minute, restart the `BookshopBranchSync` service.
+
 Look at the outbox: `node backend\scripts\branch-outbox.mjs`. A queue that never
 drains usually means a revoked or wrong token.
 

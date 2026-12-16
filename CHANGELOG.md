@@ -3,6 +3,14 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-16 — Sync now button on branch laptops
+
+- The top bar on a branch laptop has a **Sync now** button, for anyone signed in. It shows the date and time the
+  laptop last synced and how many sales, stock changes and documents are waiting to be sent, and
+  says what happened: synced, no connection, token refused, or items the main system turned down.
+- The laptop still syncs by itself every minute. The button asks the same sync service to go now,
+  so two syncs never run at once. It is not shown on the website, where there is nothing to sync.
+
 ## 2026-12-16 — Stock levels and Products open faster
 
 - Stock levels asks the server for one page at a time, as Products does: search, filters, sort and

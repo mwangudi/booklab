@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
 import { pushOutbox, pullMaster } from './runner.js';
+import { pressCount, problemOf, recordRound, waitForNextRound, type SyncProblem } from '../lib/syncStatus.js';
 import { isHeadOfficeToken, LAPTOP_DOC_CODE } from '../lib/docNumber.js';
 
 /** Branch sync daemon. Env: CLOUD_URL, SYNC_TOKEN, BRANCH_DATABASE_URL, SYNC_LOOP=1, SYNC_INTERVAL_MS. */
@@ -27,14 +28,24 @@ async function main() {
     throw new Error('Head-office token but no SYNC_DOC_CODE: add SYNC_DOC_CODE=ADM to backend/.env, then restart the services.');
   }
   const branch = new PrismaClient(BRANCH_URL ? { datasources: { db: { url: BRANCH_URL } } } : undefined);
+  let answered = 0;
   try {
     do {
+      // Read before the round starts: a press during it is answered by the next one.
+      answered = await pressCount(branch).catch(() => answered);
+      let problem: SyncProblem | null = null;
       try {
-        console.log(new Date().toISOString(), JSON.stringify(await cycle(branch)));
+        const round = await cycle(branch);
+        console.log(new Date().toISOString(), JSON.stringify(round));
+        // Only part of the changes came down: the next round carries on.
+        if (!round.pull.complete) problem = 'failed';
       } catch (e) {
         console.error(new Date().toISOString(), 'sync error:', (e as Error).message);
+        problem = problemOf(e);
       }
-      if (LOOP) await new Promise((r) => setTimeout(r, INTERVAL));
+      // For the Sync now button; never a reason for the syncing itself to stop.
+      await recordRound(branch, answered, problem).catch((e) => console.error('sync status not saved:', (e as Error).message));
+      if (LOOP) await waitForNextRound(branch, answered, INTERVAL);
     } while (LOOP);
   } finally {
     await branch.$disconnect();

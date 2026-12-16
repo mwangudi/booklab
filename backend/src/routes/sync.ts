@@ -6,6 +6,8 @@ import { authGuard, requireRole } from '../middleware/authGuard.js';
 import { auditRequest, writeAudit } from '../lib/audit.js';
 import { highestInSeries, isRef, newRef } from '../lib/docNumber.js';
 import { kenyaYear, priceLines } from './invoices.js';
+import { SYNC_ROLE } from '../lib/outbox.js';
+import { requestSync, syncStatus } from '../lib/syncStatus.js';
 import { PACK_FIELDS, round2 } from '../lib/packs.js';
 
 /**
@@ -104,6 +106,15 @@ const PULL_CAP = 50_000;
 
 export async function syncRoutes(app: FastifyInstance) {
   const guard = syncGuard.bind(app);
+
+  // The Sync now button, on branch laptops only; anyone signed in there may press it. The
+  // laptop's sync service does the work (see lib/syncStatus.ts).
+  app.get('/status', { preHandler: authGuard }, async () => (SYNC_ROLE === 'branch' ? syncStatus(app.prisma) : { laptop: false }));
+  app.post('/now', { preHandler: authGuard }, async (_req, reply) => {
+    if (SYNC_ROLE !== 'branch') return reply.code(409).send({ error: 'This is the main system: there is nothing to sync.' });
+    await requestSync(app.prisma);
+    return { ok: true };
+  });
 
   app.post('/token', { preHandler: [authGuard, requireRole('ADMIN')] }, async (req, reply) => {
     // branchId null issues a head-office token: the laptop syncs every branch's data.

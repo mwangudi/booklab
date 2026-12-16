@@ -35,6 +35,7 @@ import { logout, useAuth, type AuthUser, type Role } from '../lib/auth';
 import { useRefreshCapabilities, userCan, type Capability } from '../lib/permissions';
 import { cn } from '../lib/utils';
 import { ConnectionBar } from './ConnectionBar';
+import { SyncButton } from './SyncButton';
 import { Button, Modal } from './ui';
 import { IDLE_FLAG_KEY, useIdleLogout } from '../lib/idleLogout';
 
@@ -387,6 +388,7 @@ export default function Layout() {
             <span className="font-medium text-foreground truncate">{scopeLabel}</span>
           </div>
           <div className="ml-auto flex items-center gap-2 sm:gap-3">
+            <SyncButton />
             <div className="hidden sm:flex flex-col items-end leading-tight">
               <span className="text-sm font-medium text-foreground">{user.name}</span>
               <span className="text-[11px] text-muted-foreground capitalize">{user.role.toLowerCase()}</span>
