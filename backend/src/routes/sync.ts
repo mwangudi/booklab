@@ -8,6 +8,7 @@ import { highestInSeries, isRef, newRef } from '../lib/docNumber.js';
 import { kenyaYear, priceLines } from './invoices.js';
 import { SYNC_ROLE } from '../lib/outbox.js';
 import { requestSync, syncStatus } from '../lib/syncStatus.js';
+import { ingestCustomer, ingestCustomerEdit } from '../lib/customerSync.js';
 import { PACK_FIELDS, round2 } from '../lib/packs.js';
 
 /**
@@ -56,7 +57,7 @@ function tokenBranchId(req: FastifyRequest): number | null {
   return c.type === 'branch-sync' ? c.branchId : null;
 }
 
-const EVENT_ENTITIES = ['sale', 'saleVoid', 'salePayment', 'stockMovement', 'expense', 'invoice', 'quotation', 'goodsReceipt', 'customerPayment', 'supplierPayment', 'auditLog'] as const;
+const EVENT_ENTITIES = ['sale', 'saleVoid', 'salePayment', 'stockMovement', 'expense', 'invoice', 'quotation', 'goodsReceipt', 'customer', 'customerEdit', 'customerPayment', 'supplierPayment', 'auditLog'] as const;
 const pushSchema = z.object({
   events: z
     .array(z.object({ entity: z.enum(EVENT_ENTITIES), uuid: z.string().min(1), op: z.enum(['upsert', 'delete']).default('upsert'), data: z.record(z.any()) }))
@@ -184,7 +185,7 @@ export async function syncRoutes(app: FastifyInstance) {
   });
 
   app.get('/pull', { preHandler: guard }, async (req) => {
-    const { since, limit, code } = req.query as { since?: string; limit?: string; code?: string };
+    const { since, limit, code, allCustomers } = req.query as { since?: string; limit?: string; code?: string; allCustomers?: string };
     const sinceDate = since ? new Date(since) : undefined;
     // Everything changed since the laptop's last pull, in one response. It used to stop at
     // 500 rows a type while the laptop still moved its cursor past them, so a fresh laptop
@@ -207,7 +208,8 @@ export async function syncRoutes(app: FastifyInstance) {
         orderBy: { id: 'asc' },
         include: { branch: { select: { uuid: true } }, book: { select: { uuid: true } } },
       }),
-      app.prisma.customer.findMany({ where, take, orderBy: { updatedAt: 'asc' } }),
+      // Whole once, when a laptop first learns of their notes and opening balance dates.
+      app.prisma.customer.findMany({ where: allCustomers === '1' ? {} : where, take, orderBy: { updatedAt: 'asc' } }),
       app.prisma.supplier.findMany({ where, take, orderBy: { updatedAt: 'asc' } }),
       // Permission exceptions for this branch's people, whole every time: the table is
       // tiny, and an expiry or a removal must reach the laptop as surely as a grant.
@@ -250,7 +252,7 @@ export async function syncRoutes(app: FastifyInstance) {
         customer: customers.map((c) => ({
           uuid: c.uuid, ref: c.ref, name: c.name, type: c.type, contactPerson: c.contactPerson, phone: c.phone, email: c.email,
           address: c.address, kraPin: c.kraPin, paymentTermsDays: c.paymentTermsDays, openingBalance: String(c.openingBalance),
-          chargeVat: c.chargeVat, vatMode: c.vatMode,
+          chargeVat: c.chargeVat, vatMode: c.vatMode, notes: c.notes, openingBalanceDate: c.openingBalanceDate, active: c.active,
           createdAt: c.createdAt, updatedAt: c.updatedAt, deletedAt: c.deletedAt,
         })),
         permission: permissions.map((p) => ({ userUuid: p.user.uuid, capability: p.capability, allowed: p.allowed, expiresAt: p.expiresAt })),
@@ -296,6 +298,9 @@ async function ingestEvent(tx: Tx, entity: (typeof EVENT_ENTITIES)[number], uuid
   if (entity === 'invoice') return ingestInvoice(tx, uuid, data, allowed);
   if (entity === 'quotation') return ingestQuotation(tx, uuid, data, allowed);
   if (entity === 'goodsReceipt') return ingestGoodsReceipt(tx, uuid, data, allowed);
+  // Customers are shared by every branch, so there is no branch to check, as on the website.
+  if (entity === 'customer') return ingestCustomer(tx, uuid, data);
+  if (entity === 'customerEdit') return ingestCustomerEdit(tx, data);
   if (entity === 'customerPayment') return ingestCustomerPayment(tx, uuid, data, allowed);
   if (entity === 'supplierPayment') return ingestSupplierPayment(tx, uuid, data, allowed);
   if (entity === 'auditLog') return ingestAuditLog(tx, uuid, data, allowed);

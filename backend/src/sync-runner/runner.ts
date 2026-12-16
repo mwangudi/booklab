@@ -41,6 +41,9 @@ export async function pushOutbox(branch: PrismaClient, cloudBase: string, token:
   return { pushed, applied, updated, duplicates, errors };
 }
 
+/** SyncState row set once this laptop has had every customer with all their details. */
+const CUSTOMERS_WHOLE = 'customers:whole';
+
 const toDate = (v: unknown): Date | null => (v ? new Date(v as string) : null);
 
 /**
@@ -55,6 +58,10 @@ export async function pullMaster(branch: PrismaClient, cloudBase: string, token:
   if (since) url.searchParams.set('since', since);
   // Ask for the high-water marks of this laptop's own number series (see /pull).
   if (LAPTOP_DOC_CODE) url.searchParams.set('code', LAPTOP_DOC_CODE);
+  // Laptops did not always get a customer's notes, opening balance date and active flag, and an
+  // edit here is compared with them: ask for every customer once.
+  const fullCustomers = !(await branch.syncState.findUnique({ where: { entity: CUSTOMERS_WHOLE } }));
+  if (fullCustomers) url.searchParams.set('allCustomers', '1');
   const res = await fetch(url.toString(), { headers: { authorization: `Bearer ${token}` } });
   if (!res.ok) throw new Error(`pull failed: ${res.status} ${await res.text()}`);
   const data = (await res.json()) as { serverTime: string; complete?: boolean; series?: Record<string, number>; entities: Record<string, Json[]> };
@@ -132,6 +139,8 @@ export async function pullMaster(branch: PrismaClient, cloudBase: string, token:
       name: c.name, type: c.type, contactPerson: c.contactPerson, phone: c.phone, email: c.email,
       address: c.address, kraPin: c.kraPin, paymentTermsDays: c.paymentTermsDays, openingBalance: c.openingBalance,
       chargeVat: c.chargeVat, vatMode: c.vatMode,
+      // Older servers do not send these: undefined keeps what is here.
+      notes: c.notes, active: c.active, openingBalanceDate: c.openingBalanceDate === undefined ? undefined : toDate(c.openingBalanceDate),
       updatedAt: toDate(c.updatedAt)!, deletedAt: toDate(c.deletedAt),
     };
     await branch.customer.upsert({
@@ -193,6 +202,10 @@ export async function pullMaster(branch: PrismaClient, cloudBase: string, token:
   if (data.complete === false) {
     console.error('[sync] the cloud sent only part of the changes (row cap reached); keeping the old cursor');
     return { counts, complete: false, serverTime: data.serverTime };
+  }
+  // Only from a server that sends those details (an older one leaves `active` out).
+  if (fullCustomers && data.entities.customer?.some((c) => c.active !== undefined)) {
+    await branch.syncState.create({ data: { entity: CUSTOMERS_WHOLE, cursor: 'done' } });
   }
   await branch.syncState.upsert({
     where: { entity: 'master' },

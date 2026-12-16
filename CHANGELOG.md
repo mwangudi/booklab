@@ -3,6 +3,14 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-16 — Customers added on a laptop reach the website
+
+- A customer added on a branch laptop was never sent to the website, and the website refused their
+  invoices. New customers, edits, archiving and restoring on a laptop are now sent.
+- Customers added on a laptop before this are sent once, after that laptop updates.
+- If the same detail was changed on both, the website's stays and the activity log notes it.
+- Notes and the opening balance date now come down to laptops too.
+
 ## 2026-12-16 — Products and prices are changed on the website only, not on a laptop
 
 - A branch laptop never sent product or price changes to the website, but let staff make them, so

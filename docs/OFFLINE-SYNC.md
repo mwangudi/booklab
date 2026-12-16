@@ -26,6 +26,7 @@ Branch desktop (offline)                     Cloud (master)
    never overwrite each other's stock.
 4. **Master data flows cloud → branch.** Books, branches and users (incl. `passwordHash` for
    offline login) are pulled down; they're never edited on the branch.
+   Customers are the exception: they go both ways.
 
 ## Direction by entity
 | Entity | Direction | How |
@@ -34,7 +35,8 @@ Branch desktop (offline)                     Cloud (master)
 | Invoice (+ items), Quotation (+ items), GoodsReceipt (+ items) | branch → cloud | upserted by uuid; lines replaced wholesale |
 | CustomerPayment, SupplierPayment | branch → cloud | idempotent by uuid |
 | AuditLog | branch → cloud | append-only, idempotent by uuid |
-| Book, Branch, User, Customer, Supplier | cloud → branch | `GET /api/sync/pull?since=`, upsert by uuid |
+| Customer | both | added on a laptop: `customer`, once by uuid; edited there: `customerEdit`, changed fields with their old values, and a field the cloud has since changed keeps the cloud's (`src/lib/customerSync.ts`). Comes down by pull |
+| Book, Branch, User, Supplier | cloud → branch | `GET /api/sync/pull?since=`, upsert by uuid |
 | Stock on-hand | cloud → branch (snapshot) | full snapshot of **that branch only** (every branch for a head-office laptop); see below |
 
 ### Why documents are upserted, not append-only

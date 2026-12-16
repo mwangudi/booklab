@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
 import { pushOutbox, pullMaster } from './runner.js';
 import { pressCount, problemOf, recordRound, waitForNextRound, type SyncProblem } from '../lib/syncStatus.js';
+import { queueMissedCustomers } from '../lib/customerSync.js';
 import { isHeadOfficeToken, LAPTOP_DOC_CODE } from '../lib/docNumber.js';
 
 /** Branch sync daemon. Env: CLOUD_URL, SYNC_TOKEN, BRANCH_DATABASE_URL, SYNC_LOOP=1, SYNC_INTERVAL_MS. */
@@ -29,11 +30,22 @@ async function main() {
   }
   const branch = new PrismaClient(BRANCH_URL ? { datasources: { db: { url: BRANCH_URL } } } : undefined);
   let answered = 0;
+  let caughtUp = false;
   try {
     do {
       // Read before the round starts: a press during it is answered by the next one.
       answered = await pressCount(branch).catch(() => answered);
       let problem: SyncProblem | null = null;
+      if (!caughtUp) {
+        try {
+          const n = await queueMissedCustomers(branch);
+          if (n > 0) console.log(`queued ${n} customer(s) added here before laptops sent them`);
+          caughtUp = true;
+        } catch (e) {
+          // Tried again next round; never a reason for the syncing itself to stop.
+          console.error('customers added here not queued:', (e as Error).message);
+        }
+      }
       try {
         const round = await cycle(branch);
         console.log(new Date().toISOString(), JSON.stringify(round));

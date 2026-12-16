@@ -1,10 +1,11 @@
 import type { FastifyInstance } from 'fastify';
-import type { Prisma } from '@prisma/client';
+import type { Customer, Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { authGuard, requireRole, branchScope, isAdmin, ownsBranchRecord } from '../middleware/authGuard.js';
 import { can, requireAnyCapability, requireCapability } from '../middleware/permissions.js';
 import { asVatMode, type InvoiceStatus } from '../lib/enums.js';
 import { auditRequest, diff } from '../lib/audit.js';
+import { queueCustomer, queueCustomerEdit } from '../lib/customerSync.js';
 import { SYNC_ROLE, enqueueOutbox, queueInvoice, queueCustomerPayment } from '../lib/outbox.js';
 import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries, seriesStem } from '../lib/docNumber.js';
 import { mergedProductProblem } from '../lib/mergedProducts.js';
@@ -21,7 +22,7 @@ const customerSchema = z.object({
   notes: z.string().nullable().optional(),
   chargeVat: z.boolean().optional(),
   vatMode: z.enum(['EXCLUSIVE', 'INCLUSIVE']).optional(),
-  openingBalance: z.number().optional(),
+  openingBalance: z.number().min(-9_999_999_999).max(9_999_999_999).optional(),
   openingBalanceDate: z.string().nullable().optional(),
   paymentTermsDays: z.number().int().min(0).max(365).optional(),
   active: z.boolean().default(true),
@@ -408,15 +409,27 @@ export async function invoiceRoutes(app: FastifyInstance) {
     });
   });
 
+  /** Save a change to a customer and, on a laptop, queue it for the main system in the same step. */
+  const saveCustomer = (before: Customer, data: Prisma.CustomerUpdateInput) =>
+    app.prisma.$transaction(async (tx) => {
+      const after = await tx.customer.update({ where: { id: before.id }, data });
+      await queueCustomerEdit(tx, before, after);
+      return after;
+    });
+
   app.post('/customers', { preHandler: requireCapability('customer.manage') }, async (req, reply) => {
     const body = customerSchema.parse(req.body);
-    const created = await app.prisma.customer.create({
-      data: {
-        ...body,
-        ref: newRef(),
-        email: body.email || null,
-        openingBalanceDate: body.openingBalanceDate ? new Date(body.openingBalanceDate) : null,
-      },
+    const created = await app.prisma.$transaction(async (tx) => {
+      const c = await tx.customer.create({
+        data: {
+          ...body,
+          ref: newRef(),
+          email: body.email || null,
+          openingBalanceDate: body.openingBalanceDate ? new Date(body.openingBalanceDate) : null,
+        },
+      });
+      await queueCustomer(tx, c);
+      return c;
     });
     await auditRequest(app.prisma, req, {
       entity: 'customer', entityId: created.id, action: 'CREATE', details: { name: created.name, type: created.type },
@@ -431,15 +444,12 @@ export async function invoiceRoutes(app: FastifyInstance) {
     const body = customerUpdateSchema.parse(req.body);
     const before = await app.prisma.customer.findUnique({ where: { id } });
     if (!before) return reply.code(404).send({ error: 'Customer not found' });
-    const updated = await app.prisma.customer.update({
-      where: { id },
-      data: {
-        ...body,
-        ...(body.email !== undefined ? { email: body.email || null } : {}),
-        ...(body.openingBalanceDate !== undefined
-          ? { openingBalanceDate: body.openingBalanceDate ? new Date(body.openingBalanceDate) : null }
-          : {}),
-      },
+    const updated = await saveCustomer(before, {
+      ...body,
+      ...(body.email !== undefined ? { email: body.email || null } : {}),
+      ...(body.openingBalanceDate !== undefined
+        ? { openingBalanceDate: body.openingBalanceDate ? new Date(body.openingBalanceDate) : null }
+        : {}),
     });
     await auditRequest(app.prisma, req, {
       entity: 'customer', entityId: id, action: 'UPDATE',
@@ -454,7 +464,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
     const cust = await app.prisma.customer.findUnique({ where: { id } });
     if (!cust) return reply.code(404).send({ error: 'Customer not found' });
     if (cust.deletedAt) return reply.code(409).send({ error: 'This customer is already archived.' });
-    const archived = await app.prisma.customer.update({ where: { id }, data: { deletedAt: new Date(), active: false } });
+    const archived = await saveCustomer(cust, { deletedAt: new Date(), active: false });
     await auditRequest(app.prisma, req, { entity: 'customer', entityId: id, action: 'ARCHIVE', details: { name: cust.name } });
     return archived;
   });
@@ -465,7 +475,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
     const cust = await app.prisma.customer.findUnique({ where: { id } });
     if (!cust) return reply.code(404).send({ error: 'Customer not found' });
     if (!cust.deletedAt) return reply.code(409).send({ error: 'This customer is not archived.' });
-    const restored = await app.prisma.customer.update({ where: { id }, data: { deletedAt: null, active: true } });
+    const restored = await saveCustomer(cust, { deletedAt: null, active: true });
     await auditRequest(app.prisma, req, { entity: 'customer', entityId: id, action: 'RESTORE', details: { name: cust.name } });
     return restored;
   });
@@ -820,6 +830,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
           notes: `From website request ${request.number}`,
         },
       });
+      await queueCustomer(app.prisma, customer);
       await auditRequest(app.prisma, req, {
         entity: 'customer', entityId: customer.id, action: 'CREATE', details: { name: customer.name, fromRequest: request.number },
       });
