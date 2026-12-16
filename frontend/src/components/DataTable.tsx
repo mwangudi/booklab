@@ -28,6 +28,8 @@ export interface Column<T> {
   filterValue?: (row: T) => string | number | null | undefined;
   /** Name shown on the filter, when the header is not plain text. */
   filterLabel?: string;
+  /** The 'select' filter's choices, when `data` is only one page of the rows (server paging). */
+  filterOptions?: string[];
   /** How a filter value reads in the dropdown and chip, e.g. prettyEnum for DRAFT → Draft. */
   filterOptionLabel?: (value: string) => string;
 }
@@ -43,7 +45,8 @@ const isBlank = (v: unknown) => v == null || v === '';
 export interface PresetFilter<T> {
   key: string;
   label: string;
-  options: Array<{ value: string; label: string; test: (row: T) => boolean }>;
+  /** `test` is not needed with server paging, where the server applies the rule. */
+  options: Array<{ value: string; label: string; test?: (row: T) => boolean }>;
 }
 
 /** What a server-paged table asks for: one page, with the search, filters and sort applied. */
@@ -82,8 +85,8 @@ interface DataTableProps<T> {
   urlState?: boolean;
   /**
    * Server paging, as a jTable does: `data` is just the page shown, and the table reports
-   * the page, search, filters and sort through `onQuery` for the server to apply. Only
-   * range filters and preset-free columns are supported this way.
+   * the page, search, filters and sort through `onQuery` for the server to apply.
+   * 'select' columns need `filterOptions`.
    */
   remote?: {
     /** Rows matching the search and filters, across all pages. */
@@ -91,6 +94,8 @@ interface DataTableProps<T> {
     /** Rows before any search or filter, for "filtered from". */
     unfiltered?: number;
     onQuery: (q: RemoteQuery) => void;
+    /** Nothing has arrived yet: say so, rather than that nothing matches. */
+    loading?: boolean;
   };
 }
 
@@ -149,13 +154,17 @@ export function DataTable<T>({
   const valueOf = (c: Column<T>, row: T) => (c.filterValue ?? c.accessor)?.(row);
   // Pages rebuild their column and filter lists every render; this stays the same unless
   // the set of filterable columns really changes, so the memos below are not redone each time.
-  const colSig = columns.map((c) => `${c.key}:${c.filter ?? ''}`).join('|') + '#' + filters.map((f) => f.key).join('|') + '#' + depsKey;
+  const colSig = columns.map((c) => `${c.key}:${c.filter ?? ''}:${c.filterOptions?.join(',') ?? ''}`).join('|') + '#' + filters.map((f) => f.key).join('|') + '#' + depsKey;
   const optionText = (c: Column<T>, v: string) => (v === NONE ? '(none)' : c.filterOptionLabel ? c.filterOptionLabel(v) : v);
 
   // Distinct values for each dropdown, from the data itself, plus "(none)" when some rows are blank.
   const selectOptions = useMemo(() => {
     const out: Record<string, string[]> = {};
     for (const c of selectCols) {
+      if (c.filterOptions) {
+        out[c.key] = c.filterOptions;
+        continue;
+      }
       const seen = new Set<string>();
       let blank = false;
       for (const row of data) {
@@ -199,7 +208,7 @@ export function DataTable<T>({
     let rows = data;
     for (const f of filters) {
       const opt = f.options.find((o) => o.value === state.get(f.key));
-      if (opt) rows = rows.filter(opt.test);
+      if (opt?.test) rows = rows.filter(opt.test);
     }
     for (const c of selectCols) {
       const v = state.get(c.key);
@@ -548,7 +557,9 @@ export function DataTable<T>({
             {pageRows.length === 0 ? (
               <tr>
                 <td colSpan={columns.length} className="px-3 py-10 text-center text-sm text-muted-foreground">
-                  {active.length > 0 || query.trim() ? (
+                  {remote?.loading ? (
+                    'Loading…'
+                  ) : active.length > 0 || query.trim() ? (
                     <>
                       Nothing matches these filters.{' '}
                       <button type="button" onClick={() => clearAll(true)} className="font-medium text-primary hover:underline">

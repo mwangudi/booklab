@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { authGuard, requireRole, branchScope, enforceWriteBranch, isAdmin } from '../middleware/authGuard.js';
 import { can, requireCapability } from '../middleware/permissions.js';
@@ -7,6 +8,7 @@ import { actor, auditRequest, writeAudit } from '../lib/audit.js';
 import { DUE_WINDOW_DAYS, FULL_COUNT_SHARE, daysUntil, nextDueAfter, scheduleStatus, startOfDay, type Frequency } from '../lib/stockTakeSchedule.js';
 import { mergedProductProblem } from '../lib/mergedProducts.js';
 import { standardCategory } from '../lib/productCategories.js';
+import { stockPage, type Held } from '../lib/stockPage.js';
 import { invalidateCatalogue, liveCatalogue } from '../lib/catalogueCache.js';
 
 const stockSetSchema = z.object({ branchId: z.number().int(), bookId: z.number().int(), quantity: z.number().int(), note: z.string().max(200).optional() });
@@ -63,6 +65,26 @@ const gridSchema = z.object({
     }))
     .min(1)
     .max(2000),
+});
+// A filter value that is not a number is ignored, as the table itself does, rather than refusing the page.
+const optNum = z.preprocess((v) => {
+  const n = v === '' || v == null ? NaN : Number(v);
+  return Number.isFinite(n) ? n : undefined;
+}, z.number().optional());
+const word = z.string().default('').transform((s) => s.slice(0, 200));
+const pageQuerySchema = z.object({
+  /** A branch, or "all" (admins). */
+  branchId: z.union([z.literal('all'), z.coerce.number().int().positive()]),
+  offset: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(200).default(12),
+  q: word,
+  level: word,
+  category: word,
+  branch: word,
+  qty_min: optNum,
+  qty_max: optNum,
+  sort: word,
+  dir: z.enum(['asc', 'desc']).default('asc'),
 });
 const LOW = 5;
 /// Window used to rank best sellers at the till.
@@ -128,13 +150,56 @@ export async function stockRoutes(app: FastifyInstance) {
     const soldBy = new Map(sold.map((r) => [r.bookId, r._sum.quantity ?? 0]));
     const adjustedBy = new Map(adjusted.map((r) => [r.bookId, r._count]));
     // The catalogue's categories are already in their standard spelling.
-    return books.map((book) => {
+    const list = books.map((book) => {
       const existing = byBook.get(book.id);
       const base = existing
         ? { ...existing, book }
         : { id: -book.id, branchId: scoped, bookId: book.id, quantity: 0, price: null, book };
       return { ...base, sold: soldBy.get(book.id) ?? 0, adjustedToday: adjustedBy.get(book.id) ?? 0 };
     });
+    // About 600 KB even compressed: a till holding the same list gets "not modified" instead.
+    const body = JSON.stringify(list);
+    const etag = `"shelf-${createHash('sha1').update(body).digest('base64url')}"`;
+    reply.header('ETag', etag).header('Cache-Control', 'private, no-cache');
+    // nginx marks the ETag weak (W/) when it compresses the reply.
+    const sent = String(req.headers['if-none-match'] ?? '').split(',').map((t) => t.trim().replace(/^W\//, ''));
+    if (sent.includes(etag)) return reply.code(304).send();
+    return reply.type('application/json; charset=utf-8').send(body);
+  });
+
+  // One page of the Stock levels table, with its totals (see lib/stockPage.ts).
+  app.get('/page', async (req, reply) => {
+    const p = pageQuerySchema.parse(req.query);
+    const scoped = branchScope(req, reply, p.branchId === 'all' ? undefined : p.branchId);
+    const [{ books }, branches, stock] = await Promise.all([
+      liveCatalogue(app.prisma),
+      app.prisma.branch.findMany({ where: { id: scoped }, orderBy: { name: 'asc' }, select: { id: true, name: true } }),
+      app.prisma.stock.findMany({ where: { branchId: scoped }, select: { branchId: true, bookId: true, quantity: true, price: true } }),
+    ]);
+    const shelves = branches.map((b) => ({ branchId: b.id, name: b.name, stock: new Map<number, Held>() }));
+    const byBranch = new Map(shelves.map((s) => [s.branchId, s.stock]));
+    for (const s of stock) byBranch.get(s.branchId)?.set(s.bookId, s);
+    const page = stockPage(books, shelves, {
+      offset: p.offset, limit: p.limit, q: p.q, sort: p.sort, dir: p.dir,
+      level: p.level, category: p.category, branch: p.branch, qtyMin: p.qty_min, qtyMax: p.qty_max,
+    });
+    const bookIds = [...new Set(page.rows.map((r) => r.book.id))];
+    const full = await app.prisma.stock.findMany({ where: { branchId: scoped, bookId: { in: bookIds } } });
+    const rowOf = new Map(full.map((s) => [`${s.branchId}:${s.bookId}`, s]));
+    // Corrections this user has already made today, so a cashier sees what is left of the allowance.
+    const adjusted = scoped == null || bookIds.length === 0 ? [] : await app.prisma.stockMovement.groupBy({
+      by: ['bookId'],
+      where: { branchId: scoped, userId: req.user.id, type: 'ADJUST', createdAt: { gte: startOfToday() }, bookId: { in: bookIds } },
+      _count: true,
+    });
+    const adjustedBy = new Map(adjusted.map((r) => [r.bookId, r._count]));
+    const rows = page.rows.map(({ branchId, book }) => ({
+      // A product never held here has a negative id, as in the branch's full list.
+      ...(rowOf.get(`${branchId}:${book.id}`) ?? { id: -book.id, branchId, bookId: book.id, quantity: 0, price: null }),
+      book,
+      adjustedToday: adjustedBy.get(book.id) ?? 0,
+    }));
+    return { ...page, rows, branchId: scoped ?? 'all' };
   });
 
   // Per-branch stock for ONE product, so the product editor can show and set it

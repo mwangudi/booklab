@@ -6,10 +6,10 @@ import { requireCapability } from '../middleware/permissions.js';
 import { auditRequest, diff } from '../lib/audit.js';
 import { skuSeries, format as formatSku } from '../lib/skuSeries.js';
 import { standardCategory } from '../lib/productCategories.js';
-import { invalidateCatalogue, liveCatalogue } from '../lib/catalogueCache.js';
+import { invalidateCatalogue, liveCatalogue, warmCatalogue } from '../lib/catalogueCache.js';
 import { catalogueSummary, duplicatesOf, productPage, type Shelf } from '../lib/productPage.js';
 import { SYNC_ROLE } from '../lib/outbox.js';
-import { PACK_FIELDS, sameUnit } from '../lib/packs.js';
+import { PACK_FIELDS, packsByBook, sameUnit } from '../lib/packs.js';
 
 const packAmount = z.number().positive().max(10_000_000).nullable().default(null);
 const packSchema = z.object({
@@ -97,6 +97,9 @@ class MergeRefused extends Error {}
 
 export async function bookRoutes(app: FastifyInstance) {
   app.addHook('preHandler', authGuard);
+  app.addHook('onResponse', async (req, reply) => {
+    if (req.method !== 'GET' && reply.statusCode < 300) warmCatalogue(app.prisma);
+  });
 
   // Archived (soft-deleted) products stay in the database so historical sales
   // keep their detail, but they are hidden unless explicitly requested.
@@ -176,6 +179,16 @@ export async function bookRoutes(app: FastifyInstance) {
   app.get('/sku-series', { preHandler: requireCapability('product.create') }, async () => {
     const rows = await app.prisma.book.findMany({ select: { sku: true, category: true, deletedAt: true } });
     return skuSeries(rows);
+  });
+
+  // One product, for its edit form, which used to download the whole catalogue to find it.
+  app.get('/:id', async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    if (!Number.isInteger(id)) return reply.code(400).send({ error: 'Invalid book id' });
+    const book = await app.prisma.book.findUnique({ where: { id } });
+    if (!book || book.deletedAt) return reply.code(404).send({ error: 'Product not found. It may have been archived.' });
+    const packs = (await packsByBook(app.prisma, [id])).get(id);
+    return { ...book, category: standardCategory(book.category), ...(packs ? { packs } : {}) };
   });
 
   app.post('/', { preHandler: requireCapability('product.create') }, async (req, reply) => {

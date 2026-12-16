@@ -29,6 +29,7 @@ import { promoRoutes } from './routes/promo.js';
 import { permissionRoutes } from './routes/permissions.js';
 import { publicCatalogueRoutes } from './routes/publicCatalogue.js';
 import { requestRoutes } from './routes/requests.js';
+import { warmCatalogue } from './lib/catalogueCache.js';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -149,7 +150,7 @@ const port = Number(process.env.PORT ?? 4000);
 // must not be open to the shop's wifi. Set HOST=0.0.0.0 only where other machines
 // genuinely need to reach the API directly.
 const host = process.env.HOST ?? '127.0.0.1';
-app.listen({ port, host }).catch((err) => {
+app.listen({ port, host }).then(() => warmCatalogue(prisma)).catch((err) => {
   app.log.error(err);
   process.exit(1);
 });

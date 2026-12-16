@@ -3,6 +3,18 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-16 — Stock levels and Products open faster
+
+- Stock levels asks the server for one page at a time, as Products does: search, filters, sort and
+  the totals above the table are worked out there. It used to download every product at the branch
+  (about 600 KB, three times over for All branches) to show 12.
+- Products no longer pauses for a second or more when the server's copy of the list is over a
+  minute old: the copy is used at once and read again in the background. It is also read again
+  right after a product is saved.
+- Opening a product to edit fetches that product only, not the whole catalogue. An archived or
+  missing product says so instead of showing an empty form.
+- The till, invoices and quotations download a branch's list again only when something in it changed.
+
 ## 2026-12-15 — VAT on quotations
 
 - The quotation form has the invoice's VAT section again: charge VAT or not, prices exclusive or

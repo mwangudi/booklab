@@ -8,8 +8,8 @@ import { useCan } from '../lib/permissions';
 import { PRODUCT_CATEGORIES } from '../lib/categories';
 import { BranchSelect, useBranches } from '../components/BranchSelect';
 import { fmt, money, num } from '../lib/format';
-import type { Stock } from '../types';
-import { DataTable, type Column, type PresetFilter } from '../components/DataTable';
+import type { Stock, StockPageData } from '../types';
+import { DataTable, type Column, type PresetFilter, type RemoteQuery } from '../components/DataTable';
 import { Alert, Button, Card, FormField, Input, KpiCard, Loading, Modal, PageHeader, Pill, RowAction, RowActions } from '../components/ui';
 import { Select2 } from '../components/Select2';
 import { ProductGrid } from '../components/ProductGrid';
@@ -20,23 +20,20 @@ const LOW = 5;
 const CASHIER_ADJUST_LIMIT = 3;
 /** A product this branch has never held: the catalogue row the API adds with a negative id. */
 const neverStocked = (r: Stock) => r.id < 0;
-/** Stocked here before and now at nothing — what the dashboard counts as "out". */
-const ranOut = (r: Stock) => !neverStocked(r) && r.quantity <= 0;
-const isLow = (r: Stock) => r.quantity > 0 && r.quantity < LOW;
 
 /**
- * Stock level filter. "Low or out" is exactly what the dashboard's low-stock alert counts,
- * so its links (/stock?level=attention) open the same products.
+ * Stock level filter, applied by the server (lib/stockPage.ts). "Low or out" is exactly what the
+ * dashboard's low-stock alert counts, so its links (/stock?level=attention) open the same products.
  */
 const LEVEL_FILTER: PresetFilter<Stock> = {
   key: 'level',
   label: 'Stock level',
   options: [
-    { value: 'attention', label: 'Low or out', test: (r) => isLow(r) || ranOut(r) },
-    { value: 'low', label: `Low (under ${LOW})`, test: isLow },
-    { value: 'out', label: 'Ran out', test: ranOut },
-    { value: 'ok', label: 'In stock', test: (r) => r.quantity >= LOW },
-    { value: 'never', label: 'Never stocked here', test: neverStocked },
+    { value: 'attention', label: 'Low or out' },
+    { value: 'low', label: `Low (under ${LOW})` },
+    { value: 'out', label: 'Ran out' },
+    { value: 'ok', label: 'In stock' },
+    { value: 'never', label: 'Never stocked here' },
   ],
 };
 
@@ -104,64 +101,64 @@ export default function StockPage() {
   }, [branches, branchId]);
 
   const showingAll = isAdmin && branchId == null && defaulted.current;
-  const path = branchId ? `/api/stock/branch/${branchId}` : null;
-  const { data: stock, loading, refresh } = useApi<Stock[]>(path, [branchId]);
-
-  // "All branches" has no endpoint of its own, so gather each branch and label
-  // the rows. Admin only, because everyone else is scoped to one branch anyway.
-  const [allRows, setAllRows] = useState<Stock[] | null>(null);
-  const [allLoading, setAllLoading] = useState(false);
-
-  useEffect(() => {
-    if (!showingAll || !branches?.length) {
-      setAllRows(null);
-      return;
+  // The table asks the server for one page at a time; search, filters, sort and the totals
+  // above the table are worked out there.
+  const wanted = branchId ?? (showingAll ? ('all' as const) : null);
+  const [tableQuery, setTableQuery] = useState<RemoteQuery | null>(null);
+  const pagePath = useMemo(() => {
+    if (!tableQuery || wanted == null) return null;
+    const p = new URLSearchParams({ branchId: String(wanted), offset: String(tableQuery.offset), limit: String(tableQuery.limit) });
+    if (tableQuery.q) p.set('q', tableQuery.q);
+    if (tableQuery.sort) {
+      p.set('sort', tableQuery.sort.key);
+      p.set('dir', tableQuery.sort.dir);
     }
-    let cancelled = false;
-    setAllLoading(true);
-    Promise.all(branches.map((b) => api.get<Stock[]>(`/api/stock/branch/${b.id}`)))
-      .then((lists) => {
-        if (!cancelled) setAllRows(lists.flatMap((list, i) => list.map((r) => ({ ...r, branchId: branches[i].id }))));
-      })
-      .catch(() => {
-        if (!cancelled) setAllRows([]);
-      })
-      .finally(() => {
-        if (!cancelled) setAllLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [showingAll, branches]);
+    for (const [k, v] of Object.entries(tableQuery.filters)) p.set(k, v);
+    return `/api/stock/page?${p.toString()}`;
+  }, [tableQuery, wanted]);
+  const { data: lastPage, loading, error: pageError, refresh: refreshPage } = useApi<StockPageData>(pagePath);
+  // Right after a branch switch the old branch's rows are still loaded: they are never shown,
+  // or acted on, as the new one's. Nor are rows left from before a load that failed.
+  const pageData = !pageError && lastPage && lastPage.branchId === wanted ? lastPage : null;
+  const totals = pageData?.totals;
 
-  const rows = showingAll ? allRows ?? [] : stock ?? [];
   // The grid edits one branch; "All branches" has nothing to edit, so it closes the grid.
   const gridOn = gridMode && !showingAll && branchId != null;
   // A link or Back to "All branches" also closes it (the grid unmounts without reporting).
   useEffect(() => {
     if (showingAll && gridMode) closeGrid();
   }, [showingAll, gridMode]);
-  // Right after a branch switch the old branch's rows are still loaded; the grid waits for
-  // the new ones, so nothing typed is ever compared with (or saved over) another branch's stock.
-  const stockFresh = !!stock && (stock.length === 0 || stock[0].branchId === branchId);
-  const shelf = useMemo(() => new Map((stock ?? []).map((s) => [s.bookId, s])), [stock]);
-  const gridBooks = useMemo(
-    () => (stock ?? []).map((r) => r.book).filter((b) => !gridCategory || b.category === gridCategory),
-    [stock, gridCategory],
-  );
-
-  const totals = useMemo(() => {
-    let units = 0, retail = 0, cost = 0, low = 0, out = 0;
-    for (const r of rows) {
-      units += r.quantity;
-      retail += r.quantity * num(r.price ?? r.book.unitPrice);
-      cost += r.quantity * num(r.book.costPrice);
-      // Counted as the dashboard does: "out" is a product that ran out here, not one never stocked.
-      if (ranOut(r)) out += 1;
-      else if (isLow(r)) low += 1;
+  // The branch's whole shelf, for the grid only. Emptied when the grid closes or the branch
+  // changes, so nothing typed is ever compared with (or saved over) other figures; a refresh
+  // of the same branch keeps the grid on screen.
+  const [stock, setStock] = useState<{ branchId: number; rows: Stock[] } | null>(null);
+  const [stockError, setStockError] = useState(false);
+  const [stockTick, setStockTick] = useState(0);
+  useEffect(() => {
+    if (!gridOn || branchId == null) {
+      setStock(null);
+      return;
     }
-    return { units, retail, cost, low, out };
-  }, [rows]);
+    let cancelled = false;
+    setStockError(false);
+    api
+      .get<Stock[]>(`/api/stock/branch/${branchId}`)
+      .then((rows) => !cancelled && setStock({ branchId, rows }))
+      .catch(() => !cancelled && setStockError(true));
+    return () => {
+      cancelled = true;
+    };
+  }, [gridOn, branchId, stockTick]);
+  const gridStock = stock && stock.branchId === branchId ? stock.rows : null;
+  const refresh = () => {
+    refreshPage();
+    if (gridOn) setStockTick((n) => n + 1);
+  };
+  const shelf = useMemo(() => new Map((gridStock ?? []).map((s) => [s.bookId, s])), [gridStock]);
+  const gridBooks = useMemo(
+    () => (gridStock ?? []).map((r) => r.book).filter((b) => !gridCategory || b.category === gridCategory),
+    [gridStock, gridCategory],
+  );
 
   const openEdit = (row: Stock) => {
     setEditRow(row);
@@ -251,6 +248,7 @@ export default function StockPage() {
           accessor: (r: Stock) => branches?.find((b) => b.id === r.branchId)?.name ?? '',
           sortable: true,
           filter: 'select',
+          filterOptions: (branches ?? []).map((b) => b.name),
           render: (r: Stock) => (
             <span className="text-xs text-muted-foreground">{branches?.find((b) => b.id === r.branchId)?.name ?? '—'}</span>
           ),
@@ -273,6 +271,7 @@ export default function StockPage() {
       header: 'Category',
       accessor: (r) => r.book.category ?? '',
       filter: 'select',
+      filterOptions: lastPage?.categories ?? [],
       render: (r) => (r.book.category ? <Pill tone="blue">{r.book.category}</Pill> : <span className="text-muted-foreground">—</span>),
     },
     { key: 'qty', header: 'On hand', align: 'right', accessor: (r) => r.quantity, sortable: true, filter: 'range', render: (r) => <span className="font-mono font-semibold">{fmt(r.quantity)}</span> },
@@ -378,20 +377,17 @@ export default function StockPage() {
       />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <KpiCard label="Units on hand" value={fmt(totals.units)} tone="blue" icon={<Boxes className="h-4 w-4" />} />
-        <KpiCard label="Retail value" value={money(totals.retail)} tone="green" />
-        <KpiCard label="Cost value" value={money(totals.cost)} tone="purple" />
-        <KpiCard label="Low / out" value={`${fmt(totals.low)} / ${fmt(totals.out)}`} tone={totals.out > 0 ? 'red' : 'amber'} />
+        <KpiCard label="Units on hand" value={totals ? fmt(totals.units) : '…'} tone="blue" icon={<Boxes className="h-4 w-4" />} />
+        <KpiCard label="Retail value" value={totals ? money(totals.retail) : '…'} tone="green" />
+        <KpiCard label="Cost value" value={totals ? money(totals.cost) : '…'} tone="purple" />
+        <KpiCard label="Low / out" value={totals ? `${fmt(totals.low)} / ${fmt(totals.out)}` : '…'} tone={totals && totals.out > 0 ? 'red' : 'amber'} />
       </div>
 
       <Card className="p-4">
-        {/* Until the rows are in, show Loading rather than an empty, filtered table. */}
-        {/* Loading only until the first rows arrive; a refresh keeps the table (and any open
-            Filters pop-up) on screen. */}
-        {(!showingAll && loading && !stock) || (showingAll && allRows == null) || (isAdmin && linkedBranch === 'all' && !branches) ? (
+        {wanted == null ? (
           <Loading />
-        ) : gridOn && !stockFresh ? (
-          loading ? (
+        ) : gridOn && !gridStock ? (
+          !stockError ? (
             <Loading />
           ) : (
             <Alert tone="red">
@@ -424,15 +420,25 @@ export default function StockPage() {
             />
           </div>
         ) : (
+          // Dimmed while the next page loads, so rows of the page before are not acted on.
+          <div className={loading && pageData ? 'pointer-events-none opacity-60 transition-opacity' : 'transition-opacity'} aria-busy={loading}>
+          {pageError && (
+            <Alert tone="red">
+              {pageError}{' '}
+              <button type="button" className="underline font-medium" onClick={refreshPage}>
+                Try again
+              </button>
+            </Alert>
+          )}
           <DataTable
-            data={rows}
+            data={pageData?.rows ?? []}
+            remote={{ total: pageData?.total ?? 0, unfiltered: pageData?.base, loading: !pageData && !pageError, onQuery: setTableQuery }}
             columns={columns}
             searchable={(r) => `${r.book.title} ${r.book.sku} ${r.book.category ?? ''}`}
             filters={[LEVEL_FILTER]}
-            depsKey={branches?.map((b) => `${b.id}:${b.name}`).join(',') ?? ''}
             searchPlaceholder="Search stock…"
             initialSort={{ key: 'qty', dir: 'asc' }}
-            emptyText={showingAll ? 'No stock recorded yet.' : 'No stock recorded for this branch yet.'}
+            emptyText={pageError ? 'The stock could not be loaded.' : showingAll ? 'No stock recorded yet.' : 'No stock recorded for this branch yet.'}
             pageSize={12}
             rowKey={(r) => `${r.branchId}-${r.bookId}`}
             actionSlot={
@@ -443,6 +449,7 @@ export default function StockPage() {
               </Link>
             }
           />
+          </div>
         )}
       </Card>
 

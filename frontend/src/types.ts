@@ -415,6 +415,19 @@ export interface Stock {
   book: Book;
 }
 
+/** One page of the Stock levels table (GET /api/stock/page). */
+export interface StockPageData {
+  /** The branch the rows belong to. */
+  branchId: number | 'all';
+  rows: Stock[];
+  total: number;
+  /** Rows before any search or filter. */
+  base: number;
+  /** Over every product at the branch, whatever the filters. */
+  totals: { units: number; retail: number; cost: number; low: number; out: number };
+  categories: string[];
+}
+
 export interface BranchValuation {
   branchId: number;
   name: string;

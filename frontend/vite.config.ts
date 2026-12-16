@@ -49,7 +49,7 @@ export default defineConfig({
             urlPattern: ({ url, request }) =>
               request.method === 'GET' &&
               (url.pathname.startsWith('/api/stock/branch/') ||
-                url.pathname.startsWith('/api/books') ||
+                url.pathname === '/api/books' ||
                 url.pathname.startsWith('/api/branches') ||
                 url.pathname === '/api/units' ||
                 url.pathname.startsWith('/api/mpesa/config')),
@@ -58,6 +58,18 @@ export default defineConfig({
               cacheName: 'booklab-reference',
               networkTimeoutSeconds: 4,
               expiration: { maxEntries: 60, maxAgeSeconds: 60 * 60 * 24 * 7 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
+            // Pages of the Products and Stock levels tables, to look at while offline. Kept apart
+            // from the till's lists above, which a morning of browsing would otherwise push out.
+            urlPattern: ({ url, request }) =>
+              request.method === 'GET' && (url.pathname === '/api/books/page' || url.pathname === '/api/stock/page'),
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'booklab-pages',
+              expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 7 },
               cacheableResponse: { statuses: [200] },
             },
           },

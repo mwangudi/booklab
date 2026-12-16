@@ -95,9 +95,9 @@ export default function ProductUpsertPage() {
   const isEdit = !!id;
   const navigate = useNavigate();
 
-  // No single-book endpoint on the backend, so load the catalogue and pick one.
-  const { data: books, loading } = useApi<Book[]>(isEdit ? '/api/books' : null);
-  const existing = useMemo(() => books?.find((b) => String(b.id) === id) ?? null, [books, id]);
+  const { data: loaded, loading, error: loadError } = useApi<Book>(isEdit ? `/api/books/${id}` : null);
+  // Only the product in the address: one left from before, when a load fails, is never edited.
+  const existing = loaded && String(loaded.id) === id ? loaded : null;
 
   const units = useUnits();
   /** Where a unit added on the spot goes: the product's own, or the pack with this uid. */
@@ -277,6 +277,8 @@ export default function ProductUpsertPage() {
   };
 
   if (isEdit && loading) return <Loading />;
+  // Never an empty form over a product that could not be read.
+  if (isEdit && !existing) return <Alert tone="red">{loadError ?? 'Product not found.'}</Alert>;
 
   return (
     <div className="space-y-5">
