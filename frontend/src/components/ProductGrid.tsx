@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } 
 import { ChevronLeft, ChevronRight, Replace, Save, Search, Undo2, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { LAPTOP_PRODUCTS, useLaptop } from '../lib/laptop';
 import { useCan } from '../lib/permissions';
 import { fmt, num } from '../lib/format';
 import type { Book, Stock } from '../types';
@@ -46,17 +47,17 @@ export function ProductGrid({ books, branchId, branchName, shelf, onSaved, onClo
   const catalogue = branchId == null;
   // Cost drives COGS and profit, so (as on the stock page) a cashier sees it but cannot change it.
   const { role } = useAuth();
-  const costEditable = role !== 'CASHIER';
+  // On a branch laptop only quantities are edited: names and prices come from the main website.
+  const laptop = useLaptop();
+  const costEditable = role !== 'CASHIER' && !laptop;
   // A name is shown at every branch, so (like catalogue prices) only an administrator renames.
-  const titleEditable = role === 'ADMIN';
+  const titleEditable = role === 'ADMIN' && !laptop;
   // Adding stock is receiving goods, so it needs the same right as the stock intake page.
   const canReceive = useCan()('stock.intake');
   const cols: Col[] = [
     ...(titleEditable ? (['title'] as Col[]) : []),
     ...(costEditable ? (['costPrice'] as Col[]) : []),
-    'price',
-    'priceWholesale',
-    'priceSchool',
+    ...(laptop ? [] : (['price', 'priceWholesale', 'priceSchool'] as Col[])),
     ...(catalogue ? [] : (['quantity'] as Col[])),
     ...(!catalogue && canReceive ? (['add'] as Col[]) : []),
   ];
@@ -363,7 +364,12 @@ export function ProductGrid({ books, branchId, branchName, shelf, onSaved, onClo
   return (
     <div className="space-y-3">
       <Alert tone="blue">
-        {catalogue ? (
+        {laptop ? (
+          <>
+            Editing the quantities of <b>{branchName}</b>. <b>Quantity</b> is the exact count, set like a stock take
+            {canReceive && <>; <b>Add stock</b> is what arrived, added to what is on hand</>}. {LAPTOP_PRODUCTS}
+          </>
+        ) : catalogue ? (
           <>
             Editing <b>catalogue prices</b>, which every branch uses unless it sets its own. <b>To add stock</b>, pick a
             branch above: its prices, quantities and an Add stock column appear.
@@ -381,12 +387,12 @@ export function ProductGrid({ books, branchId, branchName, shelf, onSaved, onClo
             )}
           </>
         )}{' '}
-        {costEditable
+        {laptop ? '' : costEditable
           ? catalogue
             ? 'Cost is what the goods were bought for; '
             : 'Cost is what this branch paid — blank uses the catalogue cost shown in grey; '
           : 'Cost is what the goods were bought for (a manager sets it); '}
-        under each price is its margin over cost (amount · % of the price).{' '}
+        {laptop ? '' : 'under each price is its margin over cost (amount · % of the price).'}{' '}
         Use the arrow keys or Enter to move, Esc to undo a cell, and paste a block straight from Excel.
       </Alert>
 

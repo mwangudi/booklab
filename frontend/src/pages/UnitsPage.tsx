@@ -3,6 +3,7 @@ import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useApi } from '../lib/useApi';
 import { useAuth } from '../lib/auth';
+import { LAPTOP_UNITS, useLaptop } from '../lib/laptop';
 import type { Unit } from '../lib/units';
 import { Alert, Button, Card, Loading, Modal, PageHeader, Pill, RowAction, RowActions } from '../components/ui';
 import { DataTable, type Column } from '../components/DataTable';
@@ -15,6 +16,7 @@ interface UnitRow extends Unit {
 
 export default function UnitsPage() {
   const { isAdmin } = useAuth();
+  const laptop = useLaptop();
   const { data: units, loading, error: loadError, refresh } = useApi<UnitRow[]>('/api/units?usage=1');
   const [editing, setEditing] = useState<UnitRow | 'new' | null>(null);
   const [removing, setRemoving] = useState<UnitRow | null>(null);
@@ -53,7 +55,7 @@ export default function UnitsPage() {
       render: (u) => <span className="font-mono">{u.products.toLocaleString()}</span>,
     },
   ];
-  if (isAdmin) {
+  if (isAdmin && !laptop) {
     columns.push({
       key: 'actions', header: '', align: 'right',
       render: (u) =>
@@ -74,6 +76,7 @@ export default function UnitsPage() {
         title="Units of measure"
         subtitle="What products are sold in. These appear on products, invoices, quotations and goods received."
       />
+      {laptop && <Alert tone="blue">{LAPTOP_UNITS}</Alert>}
       {notice && <Alert tone="green">{notice}</Alert>}
       {loadError && <Alert tone="red">{loadError}</Alert>}
       <Card className="p-4">
@@ -88,9 +91,11 @@ export default function UnitsPage() {
             emptyText="No units yet."
             rowKey={(u) => u.id}
             actionSlot={
-              <Button onClick={() => setEditing('new')}>
-                <Plus className="h-4 w-4" /> Add unit
-              </Button>
+              laptop ? undefined : (
+                <Button onClick={() => setEditing('new')}>
+                  <Plus className="h-4 w-4" /> Add unit
+                </Button>
+              )
             }
           />
         )}

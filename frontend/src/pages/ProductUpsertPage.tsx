@@ -4,6 +4,7 @@ import { ArrowLeft, Plus, Save, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useApi } from '../lib/useApi';
 import { useAuth } from '../lib/auth';
+import { LAPTOP_PRODUCTS, useLaptop } from '../lib/laptop';
 import { BOOK_CATEGORIES, PRODUCT_CATEGORIES } from '../lib/categories';
 import { useUnits } from '../lib/units';
 import { num } from '../lib/format';
@@ -117,6 +118,7 @@ export default function ProductUpsertPage() {
   const [saving, setSaving] = useState(false);
 
   const { canManage, isAdmin } = useAuth();
+  const laptop = useLaptop();
   // Catalogue prices apply to every branch, so once a product exists only an admin
   // changes them. A manager sets their own branch's prices in the section below.
   const lockPrices = isEdit && !isAdmin;
@@ -276,6 +278,8 @@ export default function ProductUpsertPage() {
     }
   };
 
+  // Reached by a saved link: the form could not be saved here.
+  if (laptop) return <Alert tone="blue">{LAPTOP_PRODUCTS} To correct a quantity here, use Stock levels.</Alert>;
   if (isEdit && loading) return <Loading />;
   // Never an empty form over a product that could not be read.
   if (isEdit && !existing) return <Alert tone="red">{loadError ?? 'Product not found.'}</Alert>;

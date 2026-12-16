@@ -4,6 +4,7 @@ import { Archive, ArchiveRestore, BookOpen, CheckCircle2, Copy, Download, FileUp
 import { api, ApiError } from '../lib/api';
 import { useApi } from '../lib/useApi';
 import { useAuth } from '../lib/auth';
+import { LAPTOP_PRODUCTS, useLaptop } from '../lib/laptop';
 import { useCan } from '../lib/permissions';
 import { fmt, money, num, pct } from '../lib/format';
 import { PRODUCT_CATEGORIES } from '../lib/categories';
@@ -31,14 +32,16 @@ interface BookPage {
 export default function ProductsPage() {
   const { canManage, isAdmin, branchId: myBranch } = useAuth();
   const can = useCan();
-  const canEditProducts = can('product.create');
+  // A branch laptop's products come from the main website; only quantities are edited there.
+  const laptop = useLaptop();
+  const canEditProducts = can('product.create') && !laptop;
   // Spreadsheet editing of prices and stock: admins, and anyone they grant it to.
-  const canGridEdit = can('product.gridEdit');
+  const mayGridEdit = can('product.gridEdit');
   const [gridMode, setGridMode] = useState(false);
   const [gridDirty, setGridDirty] = useState(0);
   const [showArchived, setShowArchived] = useState(false);
   // Merging duplicates: admins, and anyone they grant it to.
-  const canMerge = can('product.merge');
+  const canMerge = can('product.merge') && !laptop;
   const [dupMode, setDupMode] = useState(false);
   const [mergeTarget, setMergeTarget] = useState<Book | null>(null);
   const [mergeNotice, setMergeNotice] = useState<string | null>(null);
@@ -48,6 +51,8 @@ export default function ProductsPage() {
   // quantity and price override, so the catalogue can be read per shop.
   const { data: branches } = useBranches();
   const [branchId, setBranchId] = useState<number | null>(isAdmin ? null : myBranch);
+  // With no branch chosen the grid edits catalogue prices alone.
+  const canGridEdit = mayGridEdit && (!laptop || branchId != null);
   const showDups = dupMode && !showArchived;
 
   // The table asks the server for one page at a time; search, filters and sort are applied there.
@@ -365,7 +370,7 @@ export default function ProductsPage() {
                   if (gridMode && gridDirty > 0 && !window.confirm(`Discard ${gridDirty} unsaved change${gridDirty === 1 ? '' : 's'} and switch?`)) return;
                   setBranchId(v);
                 }}
-                includeAll
+                includeAll={!(laptop && gridMode)}
                 allLabel={gridMode ? 'Catalogue (all branches)' : 'All branches'}
                 className="w-52"
               />
@@ -386,7 +391,7 @@ export default function ProductsPage() {
                   {showArchived ? <BookOpen className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
                   {showArchived ? 'Live catalogue' : 'Archived'}
                 </Button>
-                {isAdmin && (
+                {isAdmin && !laptop && (
                   <Button variant="outline" onClick={openImport}>
                     <Upload className="h-4 w-4" /> Import CSV
                   </Button>
@@ -403,6 +408,7 @@ export default function ProductsPage() {
         <KpiCard label="Avg. retail price" value={summary ? money(summary.avgRetail) : '…'} tone="green" />
       </div>
 
+      {laptop && !gridMode && <Alert tone="blue">{LAPTOP_PRODUCTS}</Alert>}
       {(pageError || allError) && <Alert tone="red">{pageError || allError}</Alert>}
       {mergeNotice && (
         <Alert tone="green">

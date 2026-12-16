@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { authGuard, requireRole, branchScope, enforceWriteBranch, isAdmin } from '../middleware/authGuard.js';
 import { can, requireCapability } from '../middleware/permissions.js';
+import { mainSiteOnly, onLaptop, PRODUCTS_ON_MAIN_SITE } from '../lib/mainSite.js';
 import { SYNC_ROLE, enqueueOutbox, recordMovement } from '../lib/outbox.js';
 import { actor, auditRequest, writeAudit } from '../lib/audit.js';
 import { DUE_WINDOW_DAYS, FULL_COUNT_SHARE, daysUntil, nextDueAfter, scheduleStatus, startOfDay, type Frequency } from '../lib/stockTakeSchedule.js';
@@ -301,7 +302,7 @@ export async function stockRoutes(app: FastifyInstance) {
   });
 
   // Set a per-branch selling price override. Pass price=null to clear it (falls back to the catalogue price).
-  app.put('/price', { preHandler: requireCapability('price.edit') }, async (req, reply) => {
+  app.put('/price', { preHandler: [requireCapability('price.edit'), mainSiteOnly] }, async (req, reply) => {
     const body = priceSetSchema.parse(req.body);
     const branchId = enforceWriteBranch(req, reply, body.branchId);
     const book = await app.prisma.book.findUnique({ where: { id: body.bookId }, select: { unitPrice: true, title: true } });
@@ -604,6 +605,10 @@ export async function stockRoutes(app: FastifyInstance) {
    */
   app.post('/grid', { preHandler: requireCapability('product.gridEdit') }, async (req, reply) => {
     const body = gridSchema.parse(req.body);
+    // Quantities sync from a laptop; names and prices do not.
+    if (onLaptop && body.rows.some((r) => [r.title, r.price, r.priceWholesale, r.priceSchool, r.costPrice].some((v) => v !== undefined))) {
+      return reply.code(409).send({ error: PRODUCTS_ON_MAIN_SITE });
+    }
     const mergedProblem = await mergedProductProblem(app.prisma, body.rows.map((r) => r.bookId));
     if (mergedProblem) return reply.code(409).send({ error: mergedProblem });
     const catalogue = body.branchId == null;

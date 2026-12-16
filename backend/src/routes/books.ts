@@ -8,6 +8,7 @@ import { skuSeries, format as formatSku } from '../lib/skuSeries.js';
 import { standardCategory } from '../lib/productCategories.js';
 import { invalidateCatalogue, liveCatalogue, warmCatalogue } from '../lib/catalogueCache.js';
 import { catalogueSummary, duplicatesOf, productPage, type Shelf } from '../lib/productPage.js';
+import { mainSiteOnly } from '../lib/mainSite.js';
 import { SYNC_ROLE } from '../lib/outbox.js';
 import { PACK_FIELDS, packsByBook, sameUnit } from '../lib/packs.js';
 
@@ -191,10 +192,9 @@ export async function bookRoutes(app: FastifyInstance) {
     return { ...book, category: standardCategory(book.category), ...(packs ? { packs } : {}) };
   });
 
-  app.post('/', { preHandler: requireCapability('product.create') }, async (req, reply) => {
+  app.post('/', { preHandler: [requireCapability('product.create'), mainSiteOnly] }, async (req, reply) => {
     const { packs, ...body } = bookSchema.parse(req.body);
     if (packs?.length) {
-      if (SYNC_ROLE === 'branch') return reply.code(409).send({ error: 'Set packs on the main website, not on a branch laptop.' });
       const problem = packProblem(body.unit, packs);
       if (problem) return reply.code(400).send({ error: problem });
     }
@@ -214,7 +214,7 @@ export async function bookRoutes(app: FastifyInstance) {
     }
   });
 
-  app.patch('/:id', { preHandler: requireCapability('product.create') }, async (req, reply) => {
+  app.patch('/:id', { preHandler: [requireCapability('product.create'), mainSiteOnly] }, async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     if (!Number.isInteger(id)) return reply.code(400).send({ error: 'Invalid book id' });
     const { packs: sentPacks, ...body } = bookUpdateSchema.parse(req.body);
@@ -223,8 +223,6 @@ export async function bookRoutes(app: FastifyInstance) {
     const oldPacks = await app.prisma.productPack.findMany({ where: { bookId: id }, select: PACK_FIELDS });
     const packs = sentPacks && packKey(sentPacks) !== packKey(oldPacks) ? sentPacks : undefined;
     if (packs) {
-      // Like catalogue prices, a pack applies to every branch; a laptop's copy comes from the main site.
-      if (SYNC_ROLE === 'branch') return reply.code(409).send({ error: 'Set packs on the main website, not on a branch laptop.' });
       if (!isAdmin(req)) return reply.code(403).send({ error: 'Packs and their prices apply to every branch, so only an admin can change them.' });
     }
     if (packs || body.unit !== undefined) {
@@ -263,7 +261,7 @@ export async function bookRoutes(app: FastifyInstance) {
   });
 
   // Archive a product (soft delete). Admin only: it takes the product off every branch's till. Sales history and stock rows are preserved.
-  app.delete('/:id', { preHandler: requireRole('ADMIN') }, async (req, reply) => {
+  app.delete('/:id', { preHandler: [requireRole('ADMIN'), mainSiteOnly] }, async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     if (!Number.isInteger(id)) return reply.code(400).send({ error: 'Invalid book id' });
     const book = await app.prisma.book.findUnique({ where: { id } });
@@ -283,7 +281,7 @@ export async function bookRoutes(app: FastifyInstance) {
   });
 
   // Bring an archived product back into the live catalogue.
-  app.post('/:id/restore', { preHandler: requireRole('ADMIN') }, async (req, reply) => {
+  app.post('/:id/restore', { preHandler: [requireRole('ADMIN'), mainSiteOnly] }, async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     if (!Number.isInteger(id)) return reply.code(400).send({ error: 'Invalid book id' });
     const book = await app.prisma.book.findUnique({ where: { id } });
@@ -430,7 +428,7 @@ export async function bookRoutes(app: FastifyInstance) {
   // treated as a patch: a column the sheet does not carry is left alone. Without
   // that split, importing a supplier's cost-only price list would set the selling
   // price of every product in it to zero.
-  app.post('/import', { preHandler: requireRole('ADMIN') }, async (req, reply) => {
+  app.post('/import', { preHandler: [requireRole('ADMIN'), mainSiteOnly] }, async (req, reply) => {
     const { items } = importSchema.parse(req.body);
     let created = 0;
     let updated = 0;

@@ -4,6 +4,7 @@ import { authGuard, requireRole, branchScope, enforceWriteBranch, isAdmin, ownsB
 import { requireCapability } from '../middleware/permissions.js';
 import type { GoodsReceiptStatus } from '../lib/enums.js';
 import { auditRequest, diff } from '../lib/audit.js';
+import { onLaptop } from '../lib/mainSite.js';
 import { SYNC_ROLE, recordMovement, queueGoodsReceipt, queueSupplierPayment } from '../lib/outbox.js';
 import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries, seriesStem } from '../lib/docNumber.js';
 import { mergedProductProblem } from '../lib/mergedProducts.js';
@@ -315,8 +316,9 @@ export async function goodsReceiptRoutes(app: FastifyInstance) {
           note: `${grn.number}${grn.deliveryNoteNo ? ` · DN ${grn.deliveryNoteNo}` : ''} · ${grn.supplier.name}`,
           userId: req.user.id,
         });
-        // The catalogue cost is shared by every branch, so only an admin's receipt moves it.
-        if (updateCost && pieceCost > 0 && isAdmin(req)) {
+        // The catalogue cost is shared by every branch, so only an admin's receipt moves it, and
+        // not on a laptop, where the change would stay.
+        if (updateCost && pieceCost > 0 && isAdmin(req) && !onLaptop) {
           await tx.book.update({ where: { id: it.bookId }, data: { costPrice: pieceCost } });
         }
       }

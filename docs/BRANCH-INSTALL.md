@@ -171,6 +171,7 @@ if it lives behind the counter.
 
 **Data looks after itself.** New products, price changes, new staff and stock
 figures all reach the till through the sync runner without anyone touching it.
+Products and prices only come down: change them on the website. A laptop refuses the change.
 Only a *code* change needs the steps below.
 
 ```powershell

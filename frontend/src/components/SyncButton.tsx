@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { setLaptop } from '../lib/laptop';
 import { cn } from '../lib/utils';
 
 /** GET /api/sync/status. The website answers only `laptop: false`. */
@@ -39,7 +40,7 @@ function outcome(s: LaptopStatus, canManage: boolean): { tone: 'good' | 'bad'; t
     return { tone: 'bad', text: `The main system did not accept everything${s.pending > 0 ? `: ${items(s.pending)} still waiting` : ''}, so stock was not updated.${why}` };
   }
   if (s.pending > 0) return { tone: 'good', text: `Synced. ${items(s.pending)} recorded since will go in the next minute.` };
-  return { tone: 'good', text: 'Synced. Everything here has been sent, and the latest products, prices and stock received. Reopen a page to see new figures.' };
+  return { tone: 'good', text: 'Synced. All sales, stock changes and documents here have been sent, and the latest products, prices and stock received. Reopen a page to see new figures.' };
 }
 
 /**
@@ -55,6 +56,7 @@ export function SyncButton() {
 
   const read = useCallback(async () => {
     const s = await api.get<Status>('/api/sync/status');
+    setLaptop(s.laptop);
     if (alive.current) setStatus(s);
     return s;
   }, []);
@@ -91,8 +93,9 @@ export function SyncButton() {
       const until = performance.now() + GIVE_UP_MS;
       while (alive.current && performance.now() < until) {
         await new Promise((r) => setTimeout(r, 1000));
-        const s = await read();
-        if (s.laptop && !s.waiting) {
+        // One check that fails is no news about the sync itself: ask again.
+        const s = await read().catch(() => null);
+        if (s?.laptop && !s.waiting) {
           if (alive.current) setMessage(outcome(s, canManage));
           return;
         }

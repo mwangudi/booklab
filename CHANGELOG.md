@@ -3,6 +3,14 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-16 — Products and prices are changed on the website only, not on a laptop
+
+- A branch laptop never sent product or price changes to the website, but let staff make them, so
+  they looked saved and reached nobody. A laptop now refuses them and says to use the website:
+  new products, edits, names, catalogue and branch prices, archiving, restoring and CSV import.
+  The buttons for them are hidden there, and Edit in grid shows quantities only.
+- Stock takes, receiving stock, sales, invoices and payments on a laptop work and sync as before.
+
 ## 2026-12-16 — Sync now button on branch laptops
 
 - The top bar on a branch laptop has a **Sync now** button, for anyone signed in. It shows the date and time the
