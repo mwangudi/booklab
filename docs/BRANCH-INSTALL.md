@@ -270,10 +270,11 @@ like a till, but holds **every branch**:
 - it can raise invoices, quotations, payments, expenses and goods receipts for
   **any** branch, and they upload when it is back online.
 
-It does **not** hold history: lists and reports on the laptop show what was done
-on the laptop, not past invoices or sales from the main system. Use the main
-system (www.booklabbookshop.co.ke) for that when online. Payroll and M-Pesa are
-online-only, as on a till.
+It also holds every branch's history as of the last sync: sales, stock history,
+invoices, quotations, goods receipts, payments and expenses, so its lists and
+reports match the main system. What was recorded elsewhere can only be viewed on
+the laptop (sales show as **Web #59**); change it on www.booklabbookshop.co.ke.
+The activity log, website requests, payroll and M-Pesa are online-only.
 
 It is installed exactly like a till (steps 1–8 above), with two differences:
 

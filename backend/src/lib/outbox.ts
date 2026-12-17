@@ -207,38 +207,61 @@ export async function queueGoodsReceipt(tx: Tx, receiptId: number): Promise<void
   });
 }
 
+const customerPaymentLinks = { customer: { select: { uuid: true } }, invoice: { select: { uuid: true } } } as const;
+const customerPaymentEvent = (p: Prisma.CustomerPaymentGetPayload<{ include: typeof customerPaymentLinks }>) => ({
+  customerUuid: p.customer.uuid,
+  invoiceUuid: p.invoice?.uuid ?? null,
+  amount: Number(p.amount),
+  paidAt: p.paidAt,
+  method: p.method,
+  reference: p.reference,
+  note: p.note,
+  deletedAt: p.deletedAt,
+});
+
 export async function queueCustomerPayment(tx: Tx, paymentId: number): Promise<void> {
   if (SYNC_ROLE !== 'branch') return;
-  const p = await tx.customerPayment.findUnique({
-    where: { id: paymentId },
-    include: { customer: { select: { uuid: true } }, invoice: { select: { uuid: true } } },
-  });
-  if (!p) return;
-  await enqueueOutbox(tx, 'customerPayment', p.uuid, {
-    customerUuid: p.customer.uuid,
-    invoiceUuid: p.invoice?.uuid ?? null,
-    amount: Number(p.amount),
-    paidAt: p.paidAt,
-    method: p.method,
-    reference: p.reference,
-    note: p.note,
-  });
+  const p = await tx.customerPayment.findUnique({ where: { id: paymentId }, include: customerPaymentLinks });
+  if (p) await enqueueOutbox(tx, 'customerPayment', p.uuid, customerPaymentEvent(p));
 }
+
+const supplierPaymentLinks = { supplier: { select: { uuid: true } }, receipt: { select: { uuid: true } } } as const;
+const supplierPaymentEvent = (p: Prisma.SupplierPaymentGetPayload<{ include: typeof supplierPaymentLinks }>) => ({
+  supplierUuid: p.supplier.uuid,
+  receiptUuid: p.receipt?.uuid ?? null,
+  amount: Number(p.amount),
+  paidAt: p.paidAt,
+  method: p.method,
+  reference: p.reference,
+  note: p.note,
+  deletedAt: p.deletedAt,
+});
 
 export async function queueSupplierPayment(tx: Tx, paymentId: number): Promise<void> {
   if (SYNC_ROLE !== 'branch') return;
-  const p = await tx.supplierPayment.findUnique({
-    where: { id: paymentId },
-    include: { supplier: { select: { uuid: true } }, receipt: { select: { uuid: true } } },
-  });
-  if (!p) return;
-  await enqueueOutbox(tx, 'supplierPayment', p.uuid, {
-    supplierUuid: p.supplier.uuid,
-    receiptUuid: p.receipt?.uuid ?? null,
-    amount: Number(p.amount),
-    paidAt: p.paidAt,
-    method: p.method,
-    reference: p.reference,
-    note: p.note,
-  });
+  const p = await tx.supplierPayment.findUnique({ where: { id: paymentId }, include: supplierPaymentLinks });
+  if (p) await enqueueOutbox(tx, 'supplierPayment', p.uuid, supplierPaymentEvent(p));
+}
+
+/**
+ * Payments reversed on this laptop before reversals were sent: send them, once. Called by the sync
+ * service, which may not have SYNC_ROLE set, so it writes the events itself.
+ */
+export async function queueMissedReversals(db: PrismaClient): Promise<number> {
+  const done = { entity: 'payments:reversals' };
+  if (await db.syncState.findUnique({ where: done })) return 0;
+  const reversed = { where: { id: { gt: 0 }, deletedAt: { not: null } } };
+  const [customer, supplier] = await Promise.all([
+    db.customerPayment.findMany({ ...reversed, include: customerPaymentLinks }),
+    db.supplierPayment.findMany({ ...reversed, include: supplierPaymentLinks }),
+  ]);
+  const events = [
+    ...customer.map((p) => ({ entity: 'customerPayment', entityUuid: p.uuid, op: 'upsert', payload: JSON.stringify(customerPaymentEvent(p)) })),
+    ...supplier.map((p) => ({ entity: 'supplierPayment', entityUuid: p.uuid, op: 'upsert', payload: JSON.stringify(supplierPaymentEvent(p)) })),
+  ];
+  await db.$transaction([
+    ...events.map((data) => db.outbox.create({ data })),
+    db.syncState.create({ data: { ...done, cursor: 'sent' } }),
+  ]);
+  return events.length;
 }

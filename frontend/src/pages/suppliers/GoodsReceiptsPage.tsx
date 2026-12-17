@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Eye, Plus, Trash2, Truck } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
+import { isCopy } from '../../lib/laptop';
 import { useApi } from '../../lib/useApi';
 import { dateShort, fmt, money, num, today } from '../../lib/format';
 import type { GoodsReceipt } from '../../types';
@@ -75,8 +76,8 @@ export default function GoodsReceiptsPage() {
       align: 'right',
       render: (r) => (
         <RowActions>
-          <RowAction to={`/goods-receipts/${recordKey(r)}`} icon={<Eye className="h-4 w-4" />} label={r.status === 'DRAFT' ? 'Edit receipt' : 'View receipt'} />
-          {r.status === 'DRAFT' && (
+          <RowAction to={`/goods-receipts/${recordKey(r)}`} icon={<Eye className="h-4 w-4" />} label={r.status === 'DRAFT' && !isCopy(r) ? 'Edit receipt' : 'View receipt'} />
+          {r.status === 'DRAFT' && !isCopy(r) && (
             <RowAction onClick={() => remove(r.id)} icon={<Trash2 className="h-4 w-4" />} label="Delete draft" tone="danger" />
           )}
         </RowActions>

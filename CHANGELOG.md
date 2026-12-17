@@ -3,6 +3,16 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-17 — The Admin laptop shows every branch's sales and records
+
+- The head-office laptop now receives sales, stock history, invoices, quotations, goods receipts,
+  customer and supplier payments and expenses from every branch at each sync, so its dashboard,
+  lists and reports match the website as of the last sync. Branch laptops do not receive them.
+- Records made elsewhere can be viewed there but changed only on the website. Their sale numbers
+  show as "Web #59", because the laptop numbers its own sales separately.
+- Pages on a laptop say what they cover: every branch, or only what was recorded on that laptop.
+- A payment reversed on a laptop is now reversed on the website too.
+
 ## 2026-12-16 — Customers added on a laptop reach the website
 
 - A customer added on a branch laptop was never sent to the website, and the website refused their

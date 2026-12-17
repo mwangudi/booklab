@@ -35,6 +35,7 @@ import { logout, useAuth, type AuthUser, type Role } from '../lib/auth';
 import { useRefreshCapabilities, userCan, type Capability } from '../lib/permissions';
 import { cn } from '../lib/utils';
 import { ConnectionBar } from './ConnectionBar';
+import { LaptopNotice } from './LaptopNotice';
 import { SyncButton } from './SyncButton';
 import { Button, Modal } from './ui';
 import { IDLE_FLAG_KEY, useIdleLogout } from '../lib/idleLogout';
@@ -410,6 +411,7 @@ export default function Layout() {
         {/* pb-24 leaves room for the mobile bottom bar */}
         <main key={location.pathname} className="p-3 sm:p-6 pb-24 lg:pb-6">
           <ConnectionBar />
+          <LaptopNotice />
           <Outlet />
         </main>
       </div>

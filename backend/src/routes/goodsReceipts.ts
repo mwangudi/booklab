@@ -4,6 +4,7 @@ import { authGuard, requireRole, branchScope, enforceWriteBranch, isAdmin, ownsB
 import { requireCapability } from '../middleware/permissions.js';
 import type { GoodsReceiptStatus } from '../lib/enums.js';
 import { auditRequest, diff } from '../lib/audit.js';
+import { refuseCopy } from '../lib/copies.js';
 import { onLaptop } from '../lib/mainSite.js';
 import { SYNC_ROLE, recordMovement, queueGoodsReceipt, queueSupplierPayment } from '../lib/outbox.js';
 import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries, seriesStem } from '../lib/docNumber.js';
@@ -223,6 +224,7 @@ export async function goodsReceiptRoutes(app: FastifyInstance) {
   app.patch('/:id', { preHandler: requireCapability('goods.receive') }, async (req, reply) => {
     const id = await idFromParam((req.params as { id: string }).id, (ref) => app.prisma.goodsReceipt.findUnique({ where: { ref }, select: { id: true } }));
     if (id == null) return reply.code(404).send({ error: 'Goods receipt not found' });
+    if (refuseCopy(reply, id)) return reply;
     const body = receiptSchema.partial().parse(req.body);
     const before = await app.prisma.goodsReceipt.findUnique({ where: { id }, include: { items: true } });
     if (!before || before.deletedAt) return reply.code(404).send({ error: 'Goods receipt not found' });
@@ -282,6 +284,7 @@ export async function goodsReceiptRoutes(app: FastifyInstance) {
   app.post('/:id/post', { preHandler: requireCapability('goods.receive') }, async (req, reply) => {
     const id = await idFromParam((req.params as { id: string }).id, (ref) => app.prisma.goodsReceipt.findUnique({ where: { ref }, select: { id: true } }));
     if (id == null) return reply.code(404).send({ error: 'Goods receipt not found' });
+    if (refuseCopy(reply, id)) return reply;
     const { updateCost } = z.object({ updateCost: z.boolean().default(true) }).parse(req.body ?? {});
 
     const grn = await app.prisma.goodsReceipt.findUnique({ where: { id }, include: { items: true, supplier: true } });
@@ -350,6 +353,7 @@ export async function goodsReceiptRoutes(app: FastifyInstance) {
   app.delete('/:id', { preHandler: requireCapability('goods.receive') }, async (req, reply) => {
     const id = await idFromParam((req.params as { id: string }).id, (ref) => app.prisma.goodsReceipt.findUnique({ where: { ref }, select: { id: true } }));
     if (id == null) return reply.code(404).send({ error: 'Goods receipt not found' });
+    if (refuseCopy(reply, id)) return reply;
     const grn = await app.prisma.goodsReceipt.findUnique({ where: { id } });
     if (!grn || grn.deletedAt) return reply.code(404).send({ error: 'Goods receipt not found' });
     if (!ownsBranchRecord(req, grn.branchId)) return reply.code(404).send({ error: 'Goods receipt not found' });
@@ -390,6 +394,7 @@ export async function goodsReceiptRoutes(app: FastifyInstance) {
 
   app.post('/payments', { preHandler: requireRole('ADMIN', 'MANAGER') }, async (req, reply) => {
     const body = payoutSchema.parse(req.body);
+    if (refuseCopy(reply, body.receiptId)) return reply;
     const supplier = await app.prisma.supplier.findUnique({ where: { id: body.supplierId } });
     if (!supplier) return reply.code(400).send({ error: 'Choose a valid supplier.' });
 
@@ -415,6 +420,7 @@ export async function goodsReceiptRoutes(app: FastifyInstance) {
 
   app.delete('/payments/:id', { preHandler: requireRole('ADMIN') }, async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
+    if (refuseCopy(reply, id)) return reply;
     const pay = await app.prisma.supplierPayment.findUnique({ where: { id } });
     if (!pay || pay.deletedAt) return reply.code(404).send({ error: 'Payment not found' });
     await app.prisma.supplierPayment.update({ where: { id }, data: { deletedAt: new Date() } });

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { authGuard, requireRole, branchScope, enforceWriteBranch } from '../middleware/authGuard.js';
+import { refuseCopy, saleNo } from '../lib/copies.js';
 import { SYNC_ROLE, enqueueOutbox } from '../lib/outbox.js';
 import { actor, writeAudit } from '../lib/audit.js';
 import { CASHIER_TIERS, cashierMaxDiscountPct } from '../lib/salesPolicy.js';
@@ -153,7 +154,7 @@ async function checkMpesaRef(
       where: { mpesaRef: ref, voidedAt: null, ...(exceptSaleId ? { id: { not: exceptSaleId } } : {}) },
       select: { id: true },
     });
-    if (used) return { ref, error: `That M-Pesa code is already on sale #${used.id}.`, status: 409, otherSaleId: used.id };
+    if (used) return { ref, error: `That M-Pesa code is already on sale ${saleNo(used.id)}.`, status: 409, otherSaleId: used.id };
   }
   return { ref };
 }
@@ -467,6 +468,7 @@ export async function saleRoutes(app: FastifyInstance) {
   app.post('/:id/reprint', async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     if (!Number.isInteger(id)) return reply.code(400).send({ error: 'Invalid sale id' });
+    if (refuseCopy(reply, id)) return reply;
 
     const sale = await app.prisma.sale.findUnique({ where: { id }, select: { id: true, branchId: true, total: true } });
     if (!sale) return reply.code(404).send({ error: 'Sale not found' });
@@ -499,6 +501,7 @@ export async function saleRoutes(app: FastifyInstance) {
   app.post('/:id/void', { preHandler: requireRole('ADMIN', 'MANAGER') }, async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     if (!Number.isInteger(id)) return reply.code(400).send({ error: 'Invalid sale id' });
+    if (refuseCopy(reply, id)) return reply;
     const { reason } = voidSchema.parse(req.body ?? {});
 
     const sale = await app.prisma.sale.findUnique({ where: { id }, include: { items: true } });
@@ -525,6 +528,7 @@ export async function saleRoutes(app: FastifyInstance) {
   app.patch('/:id/payment', async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     if (!Number.isInteger(id)) return reply.code(400).send({ error: 'Invalid sale id' });
+    if (refuseCopy(reply, id)) return reply;
     const parsed = paymentFixSchema.safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: 'Choose a payment method and give a reason of at least 3 characters.' });
     const body = parsed.data;
@@ -598,6 +602,7 @@ export async function saleRoutes(app: FastifyInstance) {
   app.post('/:id/reopen', async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     if (!Number.isInteger(id)) return reply.code(400).send({ error: 'Invalid sale id' });
+    if (refuseCopy(reply, id)) return reply;
     const parsed = voidSchema.safeParse(req.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: 'Give a reason of at least 3 characters.' });
     const { reason } = parsed.data;

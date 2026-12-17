@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckCircle2, Plus, Save, Search, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
+import { COPY_NOTE, isCopy } from '../../lib/laptop';
 import { useApi } from '../../lib/useApi';
 import { money, num, today } from '../../lib/format';
 import { useUnits } from '../../lib/units';
@@ -54,7 +55,7 @@ export default function GoodsReceiptEditorPage() {
   const [saving, setSaving] = useState(false);
   const [postOpen, setPostOpen] = useState(false);
 
-  const readOnly = grn?.status === 'POSTED';
+  const readOnly = grn?.status === 'POSTED' || isCopy(grn);
 
   useEffect(() => {
     if (!grn) return;
@@ -223,12 +224,13 @@ export default function GoodsReceiptEditorPage() {
       />
 
       {error && <Alert tone="red">{error}</Alert>}
-      {readOnly ? (
+      {isCopy(grn) && <Alert tone="blue">{COPY_NOTE}</Alert>}
+      {grn?.status === 'POSTED' ? (
         <Alert tone="green">
           Posted{grn?.postedAt ? ` on ${grn.postedAt.slice(0, 10)}` : ''}. The quantities are now in {grn?.branch?.name} stock
           and appear in the stock history as intake.
         </Alert>
-      ) : (
+      ) : isCopy(grn) ? null : (
         <Alert tone="amber">This is a draft. Nothing reaches stock until you post it.</Alert>
       )}
 

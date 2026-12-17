@@ -2,7 +2,9 @@ import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
 import { pushOutbox, pullMaster } from './runner.js';
 import { pressCount, problemOf, recordRound, waitForNextRound, type SyncProblem } from '../lib/syncStatus.js';
+import { pullHistory } from './history.js';
 import { queueMissedCustomers } from '../lib/customerSync.js';
+import { queueMissedReversals } from '../lib/outbox.js';
 import { isHeadOfficeToken, LAPTOP_DOC_CODE } from '../lib/docNumber.js';
 
 /** Branch sync daemon. Env: CLOUD_URL, SYNC_TOKEN, BRANCH_DATABASE_URL, SYNC_LOOP=1, SYNC_INTERVAL_MS. */
@@ -12,13 +14,16 @@ const BRANCH_URL = process.env.BRANCH_DATABASE_URL ?? process.env.DATABASE_URL;
 const LOOP = process.env.SYNC_LOOP === '1';
 const INTERVAL = Number(process.env.SYNC_INTERVAL_MS ?? 60000);
 
-async function cycle(branch: PrismaClient) {
+async function cycle(branch: PrismaClient, caughtUp: boolean) {
   // Push first: the cloud's stock figures are only trustworthy once it has seen
   // everything this branch sold offline.
   const push = await pushOutbox(branch, CLOUD, TOKEN);
   const pending = await branch.outbox.count({ where: { syncedAt: null } });
   const pull = await pullMaster(branch, CLOUD, TOKEN, pending === 0);
-  return { push, pull, pending };
+  // After the pull, and only a whole one: it brings the products and customers these records name.
+  // Not before earlier reversals are queued, or the main system's copy would undo them here.
+  const history = caughtUp && isHeadOfficeToken(TOKEN) && pull.complete ? await pullHistory(branch, CLOUD, TOKEN) : undefined;
+  return { push, pull, pending, history };
 }
 
 async function main() {
@@ -40,14 +45,16 @@ async function main() {
         try {
           const n = await queueMissedCustomers(branch);
           if (n > 0) console.log(`queued ${n} customer(s) added here before laptops sent them`);
+          const r = await queueMissedReversals(branch);
+          if (r > 0) console.log(`queued ${r} payment reversal(s) made here before laptops sent them`);
           caughtUp = true;
         } catch (e) {
           // Tried again next round; never a reason for the syncing itself to stop.
-          console.error('customers added here not queued:', (e as Error).message);
+          console.error('earlier changes made here not queued:', (e as Error).message);
         }
       }
       try {
-        const round = await cycle(branch);
+        const round = await cycle(branch, caughtUp);
         console.log(new Date().toISOString(), JSON.stringify(round));
         // Only part of the changes came down: the next round carries on.
         if (!round.pull.complete) problem = 'failed';

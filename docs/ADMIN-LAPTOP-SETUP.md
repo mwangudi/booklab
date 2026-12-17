@@ -14,8 +14,9 @@ helping. Read **For Claude on this laptop** first if you are Claude.
 | Data on it | Pilot test data | Pilot data discarded |
 
 It keeps working when the internet is down and uploads what it raised when it
-reconnects. It does **not** hold history (past invoices, sales, statements from the
-live site). For those, use https://www.booklabbookshop.co.ke while online.
+reconnects. It also shows every branch's sales, documents, payments and expenses as of
+the last sync. Those recorded elsewhere can only be viewed on it; change them on
+https://www.booklabbookshop.co.ke.
 
 Why the pilot data is discarded: the live site holds no Kapsabet sales, invoices or
 goods receipts from this laptop (checked 29 Nov 2026). Anything still queued here is

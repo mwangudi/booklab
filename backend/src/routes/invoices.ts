@@ -6,6 +6,7 @@ import { can, requireAnyCapability, requireCapability } from '../middleware/perm
 import { asVatMode, type InvoiceStatus } from '../lib/enums.js';
 import { auditRequest, diff } from '../lib/audit.js';
 import { queueCustomer, queueCustomerEdit } from '../lib/customerSync.js';
+import { refuseCopy } from '../lib/copies.js';
 import { SYNC_ROLE, enqueueOutbox, queueInvoice, queueCustomerPayment } from '../lib/outbox.js';
 import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries, seriesStem } from '../lib/docNumber.js';
 import { mergedProductProblem } from '../lib/mergedProducts.js';
@@ -325,7 +326,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
    * bookmarks keep working — its numeric id. Null when there is no such invoice.
    */
   async function invoiceIdFrom(param: string): Promise<number | null> {
-    if (/^\d+$/.test(param)) {
+    if (/^-?\d+$/.test(param)) {
       const n = Number(param);
       return Number.isSafeInteger(n) ? n : null;
     }
@@ -613,6 +614,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
   app.patch('/:id', { preHandler: requireCapability('invoice.create') }, async (req, reply) => {
     const id = await invoiceIdFrom((req.params as { id: string }).id);
     if (id == null) return reply.code(404).send({ error: 'Invoice not found' });
+    if (refuseCopy(reply, id)) return reply;
     if (!Number.isInteger(id)) return reply.code(400).send({ error: 'Invalid invoice id' });
     const body = invoiceUpdateSchema.parse(req.body);
     const mergedProblem = await mergedProductProblem(app.prisma, (body.items ?? []).map((i) => i.bookId));
@@ -771,6 +773,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
   app.delete('/:id', { preHandler: requireCapability('invoice.create') }, async (req, reply) => {
     const id = await invoiceIdFrom((req.params as { id: string }).id);
     if (id == null) return reply.code(404).send({ error: 'Invoice not found' });
+    if (refuseCopy(reply, id)) return reply;
     if (!Number.isInteger(id)) return reply.code(400).send({ error: 'Invalid invoice id' });
     const inv = await app.prisma.invoice.findUnique({ where: { id } });
     if (!inv || inv.deletedAt) return reply.code(404).send({ error: 'Invoice not found' });
@@ -908,6 +911,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
   app.post('/:id/issue', { preHandler: requireCapability('invoice.create') }, async (req, reply) => {
     const id = await invoiceIdFrom((req.params as { id: string }).id);
     if (id == null) return reply.code(404).send({ error: 'Invoice not found' });
+    if (refuseCopy(reply, id)) return reply;
     const inv = await app.prisma.invoice.findUnique({ where: { id }, include: { items: true } });
     if (!inv || inv.deletedAt) return reply.code(404).send({ error: 'Invoice not found' });
     if (!ownsBranchRecord(req, inv.branchId)) return reply.code(404).send({ error: 'Invoice not found' });
@@ -936,6 +940,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
   app.post('/:id/deliver', { preHandler: requireCapability('invoice.deliver') }, async (req, reply) => {
     const id = await invoiceIdFrom((req.params as { id: string }).id);
     if (id == null) return reply.code(404).send({ error: 'Invoice not found' });
+    if (refuseCopy(reply, id)) return reply;
     const body = z.object({
       receivedBy: z.string().max(120).optional(),
       receivedIdNo: z.string().max(60).optional(),
@@ -999,6 +1004,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
   app.post('/:id/paid', { preHandler: requireCapability('payment.record') }, async (req, reply) => {
     const id = await invoiceIdFrom((req.params as { id: string }).id);
     if (id == null) return reply.code(404).send({ error: 'Invoice not found' });
+    if (refuseCopy(reply, id)) return reply;
     const inv = await app.prisma.invoice.findUnique({ where: { id } });
     if (!inv || inv.deletedAt) return reply.code(404).send({ error: 'Invoice not found' });
     if (!ownsBranchRecord(req, inv.branchId)) return reply.code(404).send({ error: 'Invoice not found' });
@@ -1040,6 +1046,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
 
   app.post('/payments', { preHandler: requireCapability('payment.record') }, async (req, reply) => {
     const body = paymentSchema.parse(req.body);
+    if (refuseCopy(reply, body.invoiceId)) return reply;
     const customer = await app.prisma.customer.findUnique({ where: { id: body.customerId } });
     if (!customer) return reply.code(400).send({ error: 'Choose a valid customer.' });
     // A payment against an invoice must belong to that invoice's customer and branch, and
@@ -1101,6 +1108,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
 
   app.delete('/payments/:id', { preHandler: requireRole('ADMIN') }, async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
+    if (refuseCopy(reply, id)) return reply;
     const pay = await app.prisma.customerPayment.findUnique({ where: { id } });
     if (!pay || pay.deletedAt) return reply.code(404).send({ error: 'Payment not found' });
     await app.prisma.customerPayment.update({ where: { id }, data: { deletedAt: new Date() } });

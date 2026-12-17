@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Download, FileText } from 'lucide-react';
+import { saleNo, saleOrder } from '../../lib/laptop';
 import { useApi } from '../../lib/useApi';
 import { useAuth } from '../../lib/auth';
 import { dateTime, fmt, money, num, startOfMonth, today } from '../../lib/format';
@@ -32,7 +33,7 @@ export default function SalesReportPage() {
     downloadCsv(
       `sales-${from}-to-${to}.csv`,
       ['Sale #', 'Date', 'Branch', 'Cashier', 'Payment', 'Items', 'Total'],
-      data.rows.map((r) => [r.id, dateTime(r.date), r.branch, r.cashier, r.payment, r.items, num(r.total)]),
+      data.rows.map((r) => [saleNo(r.id).replace(/^#/, ''), dateTime(r.date), r.branch, r.cashier, r.payment, r.items, num(r.total)]),
     );
   };
 
@@ -53,14 +54,14 @@ export default function SalesReportPage() {
           heading: 'Transactions',
           headers: ['#', 'Date', 'Branch', 'Cashier', 'Payment', 'Items', 'Total'],
           numeric: [5, 6],
-          rows: data.rows.map((r) => [r.id, dateTime(r.date), r.branch, r.cashier, r.payment, r.items, money(r.total)]),
+          rows: data.rows.map((r) => [saleNo(r.id).replace(/^#/, ''), dateTime(r.date), r.branch, r.cashier, r.payment, r.items, money(r.total)]),
         },
       ],
     });
   };
 
   const columns: Column<Row>[] = [
-    { key: 'id', header: '#', accessor: (r) => r.id, sortable: true, render: (r) => <span className="font-mono text-xs">#{r.id}</span> },
+    { key: 'id', header: '#', accessor: (r) => saleOrder(r.id), sortable: true, render: (r) => <span className="font-mono text-xs">{saleNo(r.id)}</span> },
     { key: 'date', header: 'Date', accessor: (r) => r.date, sortable: true, render: (r) => dateTime(r.date) },
     { key: 'branch', header: 'Branch', accessor: (r) => r.branch, sortable: true },
     { key: 'cashier', filter: 'select', header: 'Cashier', accessor: (r) => r.cashier },
@@ -139,7 +140,7 @@ export default function SalesReportPage() {
             <DataTable
               data={data.rows}
               columns={columns}
-              searchable={(r) => `${r.id} ${r.branch} ${r.cashier} ${r.payment}`}
+              searchable={(r) => `${saleNo(r.id)} ${r.branch} ${r.cashier} ${r.payment}`}
               searchPlaceholder="Search transactions…"
               initialSort={{ key: 'date', dir: 'desc' }}
               emptyText="No sales in this period."

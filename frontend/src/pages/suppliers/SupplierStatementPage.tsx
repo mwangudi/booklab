@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Download, FileText, Plus, Truck, Wallet } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
+import { isCopy, useCoverage } from '../../lib/laptop';
 import { useApi } from '../../lib/useApi';
 import { dateShort, fmt, money, num, today } from '../../lib/format';
 import { PAYMENT_CHANNELS, titleCase } from '../../lib/categories';
@@ -26,6 +27,7 @@ export default function SupplierStatementPage() {
     return `/api/goods-receipts/suppliers/${id}/statement?${p.toString()}`;
   }, [id, from, to]);
 
+  const coverage = useCoverage();
   const { data, loading, refresh } = useApi<SupplierStatement>(query, [query]);
   // The address may hold a link code; the receipt filter and payments need the numeric id.
   const supplierId = data?.supplier.id;
@@ -72,7 +74,7 @@ export default function SupplierStatementPage() {
       ],
     );
 
-  const posted = (receipts ?? []).filter((r) => r.status === 'POSTED');
+  const posted = (receipts ?? []).filter((r) => !isCopy(r) && r.status === 'POSTED');
 
   return (
     <div className="space-y-5">
@@ -237,7 +239,7 @@ export default function SupplierStatementPage() {
               <Input value={pay.reference} onChange={(e) => setPay((p) => ({ ...p, reference: e.target.value }))} placeholder="e.g. TRANSFER or cheque no." />
             </FormField>
           </div>
-          <FormField label="Against goods receipt" hint="Optional — leave blank for a payment on account.">
+          <FormField label="Against goods receipt" hint={`Optional — leave blank for a payment on account.${coverage?.holds === 'all' ? ' Website receipts are paid on the website, so they are not listed.' : ''}`}>
             <Select2
               value={pay.receiptId}
               onChange={(v) => setPay((p) => ({ ...p, receiptId: v }))}

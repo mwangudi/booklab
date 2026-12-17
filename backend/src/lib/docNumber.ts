@@ -33,7 +33,8 @@ export async function idFromParam(
   param: string,
   findByRef: (ref: string) => Promise<{ id: number } | null>,
 ): Promise<number | null> {
-  if (/^\d+$/.test(param)) {
+  // Negative: a copy on the head-office laptop (lib/copies.ts).
+  if (/^-?\d+$/.test(param)) {
     const n = Number(param);
     return Number.isSafeInteger(n) ? n : null;
   }

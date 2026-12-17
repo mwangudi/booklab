@@ -41,3 +41,39 @@ export const LAPTOP_PRODUCTS =
 export const LAPTOP_UNITS = 'Units are changed on the main website, www.booklabbookshop.co.ke. The change then reaches this laptop by itself.';
 
 export const useLaptop = () => useSyncExternalStore(subscribe, () => laptop);
+
+/**
+ * What a laptop's lists hold: its own records only, every branch's (the head-office laptop), or
+ * every branch's but still arriving. Null on the website and until the server has answered.
+ */
+export type Holds = 'own' | 'loading' | 'all';
+export interface Coverage {
+  holds: Holds;
+  /** Every branch's records: as of when, and how many could not be copied. */
+  recordsAt: string | null;
+  leftOut: number;
+}
+let coverage: Coverage | null = null;
+export function setCoverage(c: Coverage | null) {
+  if (c?.holds === coverage?.holds && c?.recordsAt === coverage?.recordsAt && c?.leftOut === coverage?.leftOut) return;
+  coverage = c && { holds: c.holds, recordsAt: c.recordsAt, leftOut: c.leftOut };
+  listeners.forEach((f) => f());
+}
+export const useCoverage = () => useSyncExternalStore(subscribe, () => coverage);
+
+/** "16 Dec 2026, 15:55", in the laptop's own time. */
+export function syncedWhen(iso: string): string {
+  const d = new Date(iso);
+  const date = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  return `${date}, ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+/** On the head-office laptop, a record made elsewhere has a negative id: the website's, negated. It can only be viewed. */
+export const isCopy = (r: { id: number } | null | undefined) => !!r && r.id < 0;
+export const COPY_NOTE = 'This was recorded on the website or at another branch, so it can only be viewed here. Change it on www.booklabbookshop.co.ke.';
+
+/** "#12", or "Web #59" for the website's sale 59, which is not this laptop's sale 59. */
+export const saleNo = (id: number) => (id < 0 ? `Web #${-id}` : `#${id}`);
+
+/** To sort by: the website's numbers in order, then this laptop's. */
+export const saleOrder = (id: number) => (id < 0 ? -id - 1e10 : id);

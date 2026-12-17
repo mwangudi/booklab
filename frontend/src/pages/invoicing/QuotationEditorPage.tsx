@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Download, Plus, Save, Send, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
+import { COPY_NOTE, isCopy } from '../../lib/laptop';
 import { useApi } from '../../lib/useApi';
 import { useCan } from '../../lib/permissions';
 import { useAuth } from '../../lib/auth';
@@ -70,9 +71,9 @@ export default function QuotationEditorPage() {
   const here = useLocation();
   const can = useCan();
   const { user, isAdmin } = useAuth();
-  const readOnly = !can('invoice.create');
 
   const { data: quotation, loading, refresh } = useApi<Quotation>(isEdit ? `/api/quotations/${id}` : null, [id]);
+  const readOnly = !can('invoice.create') || isCopy(quotation);
   // An old link (/quotations/4) or a lower-case code moves to the quotation's own address.
   useEffect(() => {
     if (quotation?.ref && id !== quotation.ref) navigate(quotationPath(quotation), { replace: true, state: here.state });
@@ -456,6 +457,7 @@ export default function QuotationEditorPage() {
       {error && <Alert tone="red">{error}</Alert>}
       {attempted && shown?.any && <Alert tone="red">Some details need attention. They are marked in red below.</Alert>}
       {notice && <Alert tone="blue">{notice}</Alert>}
+      {isCopy(quotation) && <Alert tone="blue">{COPY_NOTE}</Alert>}
       {pendingShare && (
         <Alert tone="blue">
           <div className="flex flex-wrap items-center justify-between gap-3">

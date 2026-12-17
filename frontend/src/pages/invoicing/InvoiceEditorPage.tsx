@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Plus, Receipt, Save, Trash2, Truck, Wallet } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
+import { COPY_NOTE, isCopy, saleNo } from '../../lib/laptop';
 import { useApi } from '../../lib/useApi';
 import { useLocation } from 'react-router-dom';
 import { useCan } from '../../lib/permissions';
@@ -131,7 +132,7 @@ export default function InvoiceEditorPage() {
         ? `Saving moves it to the ${dateYear} series (INV-${dateYear}-…).`
         : undefined;
   const readOnly =
-    !!invoice && (invoice.status === 'PAID' || invoice.status === 'CANCELLED' || (delivered && !can('invoice.deliver')));
+    !!invoice && (isCopy(invoice) || invoice.status === 'PAID' || invoice.status === 'CANCELLED' || (delivered && !can('invoice.deliver')));
   // Who the invoice is for and how it is priced are fixed once goods have gone out.
   const termsLocked = readOnly || delivered;
 
@@ -507,7 +508,9 @@ export default function InvoiceEditorPage() {
       )}
       {readOnly && (
         <Alert tone="blue">
-          {delivered
+          {isCopy(invoice)
+            ? COPY_NOTE
+            : delivered
             ? 'This invoice has been delivered. Adding goods to it needs the right to confirm deliveries.'
             : `This invoice is ${invoice?.status.toLowerCase()} and can no longer be edited.`}{' '}
           It remains available to print.
@@ -793,17 +796,17 @@ export default function InvoiceEditorPage() {
           <SectionTitle>Workflow</SectionTitle>
           <div className="flex flex-wrap items-center gap-2 mt-2">
             <Pill tone={invoice.status === 'PAID' ? 'green' : invoice.status === 'DRAFT' ? 'gray' : 'amber'}>{invoice.status.toLowerCase()}</Pill>
-            {invoice.status === 'DRAFT' && can('invoice.create') && (
+            {invoice.status === 'DRAFT' && !isCopy(invoice) && can('invoice.create') && (
               <Button variant="outline" onClick={() => act(`/api/invoices/${invoice.id}/issue`, 'Could not issue.')} loading={saving}>
                 Issue invoice
               </Button>
             )}
-            {(invoice.status === 'ISSUED' || invoice.status === 'DRAFT') && can('invoice.deliver') && (
+            {(invoice.status === 'ISSUED' || invoice.status === 'DRAFT') && !isCopy(invoice) && can('invoice.deliver') && (
               <Button variant="outline" onClick={() => setDeliverOpen(true)}>
                 <Truck className="h-4 w-4" /> Confirm delivery
               </Button>
             )}
-            {(invoice.status === 'ISSUED' || invoice.status === 'DELIVERED') && can('payment.record') && (invoice.balance ?? 0) > 0 && (
+            {(invoice.status === 'ISSUED' || invoice.status === 'DELIVERED') && !isCopy(invoice) && can('payment.record') && (invoice.balance ?? 0) > 0 && (
               <Button
                 variant="outline"
                 onClick={() =>
@@ -852,7 +855,7 @@ export default function InvoiceEditorPage() {
           )}
           {invoice.saleId && (
             <p className="mt-3 text-xs text-muted-foreground">
-              Delivered goods were booked out as sale #{invoice.saleId}
+              Delivered goods were booked out as sale {saleNo(invoice.saleId)}
               {delivered ? ' (goods added later go out as further sales)' : ''}, so stock and profit already reflect this
               invoice.
             </p>

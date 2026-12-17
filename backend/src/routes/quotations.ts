@@ -4,6 +4,7 @@ import { authGuard, branchScope, isAdmin, ownsBranchRecord } from '../middleware
 import { requireAnyCapability, requireCapability } from '../middleware/permissions.js';
 import { auditRequest } from '../lib/audit.js';
 import { asVatMode } from '../lib/enums.js';
+import { refuseCopy } from '../lib/copies.js';
 import { SYNC_ROLE, queueQuotation } from '../lib/outbox.js';
 import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries } from '../lib/docNumber.js';
 import { cashierPriceProblem, itemFields, kenyaYear, lineTotalFits, priceLines, withFreshNumber } from './invoices.js';
@@ -185,6 +186,7 @@ export async function quotationRoutes(app: FastifyInstance) {
   app.patch('/:id', { preHandler: requireCapability('invoice.create') }, async (req, reply) => {
     const before = await load(req, (req.params as { id: string }).id);
     if (!before) return reply.code(404).send({ error: 'Quotation not found' });
+    if (refuseCopy(reply, before.id)) return reply;
     const body = quotationUpdateSchema.parse(req.body);
 
     if (body.customerId !== undefined && body.customerId !== before.customerId) {
@@ -255,6 +257,7 @@ export async function quotationRoutes(app: FastifyInstance) {
   app.delete('/:id', { preHandler: requireCapability('invoice.create') }, async (req, reply) => {
     const q = await load(req, (req.params as { id: string }).id);
     if (!q) return reply.code(404).send({ error: 'Quotation not found' });
+    if (refuseCopy(reply, q.id)) return reply;
     // A quotation the customer has seen is a record of what was offered: a manager removes it.
     if (q.status !== 'DRAFT' && req.user.role === 'CASHIER') {
       return reply.code(403).send({ error: 'Only a manager can delete a quotation that has been sent.' });

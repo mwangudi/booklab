@@ -7,6 +7,7 @@ import { auditRequest, writeAudit } from '../lib/audit.js';
 import { highestInSeries, isRef, newRef } from '../lib/docNumber.js';
 import { kenyaYear, priceLines } from './invoices.js';
 import { SYNC_ROLE } from '../lib/outbox.js';
+import { HISTORY, historyPage, type HistoryEntity } from '../lib/historyFeed.js';
 import { requestSync, syncStatus } from '../lib/syncStatus.js';
 import { ingestCustomer, ingestCustomerEdit } from '../lib/customerSync.js';
 import { PACK_FIELDS, round2 } from '../lib/packs.js';
@@ -266,6 +267,24 @@ export async function syncRoutes(app: FastifyInstance) {
         })),
       },
     };
+  });
+
+  // Sales, stock movements, documents, payments and expenses for the head-office laptop, which
+  // shows every branch's. A branch laptop never gets another branch's, so it gets none of this.
+  // ?sale=<changed at>|<id>&invoice=… : what to send, and after which row ('' for all).
+  app.get('/history', { preHandler: guard }, async (req, reply) => {
+    if (tokenBranchId(req) != null) return reply.code(403).send({ error: 'History goes to a head-office laptop only.' });
+    const query = req.query as Partial<Record<HistoryEntity, string>>;
+    const out: Partial<Record<HistoryEntity, Awaited<ReturnType<typeof historyPage>>>> = {};
+    for (const entity of HISTORY) {
+      const after = query[entity];
+      if (after === undefined) continue;
+      const [at, id] = String(after).split('|');
+      const cursor = after ? { at: new Date(at), id: Number(id) } : null;
+      if (cursor && (Number.isNaN(cursor.at.getTime()) || !Number.isInteger(cursor.id) || Math.abs(cursor.id) > 2_147_483_647)) return reply.code(400).send({ error: `Invalid position for ${entity}` });
+      out[entity] = await historyPage(app.prisma, entity, cursor);
+    }
+    return out;
   });
 }
 
@@ -676,8 +695,37 @@ async function ingestGoodsReceipt(tx: Tx, uuid: string, data: Record<string, any
   return existing ? 'updated' : 'applied';
 }
 
+/**
+ * A branch laptop may reverse only what a laptop recorded (the website's own payments name who
+ * made them), and never one against another branch's invoice or receipt.
+ */
+function assertMayReverse(createdById: number | null, branchId: number | null | undefined, allowed: number | null) {
+  if (allowed == null) return;
+  if (createdById != null) throw new Error('Payment was recorded on the website');
+  if (branchId != null && branchId !== allowed) throw new Error('Payment belongs to another branch');
+}
+
 async function ingestCustomerPayment(tx: Tx, uuid: string, data: Record<string, any>, allowed: number | null): Promise<IngestResult> {
-  if (await tx.customerPayment.findUnique({ where: { uuid }, select: { id: true } })) return 'duplicate';
+  const known = await tx.customerPayment.findUnique({
+    where: { uuid },
+    select: { id: true, deletedAt: true, createdById: true, amount: true, invoice: { select: { id: true, branchId: true, status: true, total: true, deliveredAt: true, saleId: true } } },
+  });
+  if (known) {
+    // Sent again because it was reversed on the laptop.
+    if (!data.deletedAt || known.deletedAt) return 'duplicate';
+    assertMayReverse(known.createdById, known.invoice?.branchId, allowed);
+    await tx.customerPayment.update({ where: { id: known.id }, data: { deletedAt: new Date(data.deletedAt) } });
+    const inv = known.invoice;
+    if (inv?.status === 'PAID') {
+      // Owed again, as when it is reversed here.
+      const paid = await tx.customerPayment.aggregate({ where: { invoiceId: inv.id, deletedAt: null }, _sum: { amount: true } });
+      if (Number(paid._sum.amount ?? 0) + 0.01 < Number(inv.total)) {
+        await tx.invoice.update({ where: { id: inv.id }, data: { status: inv.deliveredAt || inv.saleId ? 'DELIVERED' : 'ISSUED' } });
+      }
+    }
+    await writeAudit(tx, { branchId: allowed ?? known.invoice?.branchId ?? null, entity: 'customer.payment', entityId: known.id, action: 'REVERSE', details: { amount: Number(known.amount), fromLaptop: true } });
+    return 'updated';
+  }
   const customerId = await idByUuid(tx, 'customer', data.customerUuid);
   if (customerId == null) throw new Error('Unknown customerUuid');
   const invoice = data.invoiceUuid
@@ -693,13 +741,25 @@ async function ingestCustomerPayment(tx: Tx, uuid: string, data: Record<string, 
       uuid, customerId, invoiceId, amount: data.amount, method: data.method ?? 'BANK_TRANSFER',
       reference: data.reference ?? null, note: data.note ?? null,
       paidAt: data.paidAt ? new Date(data.paidAt) : undefined,
+      deletedAt: data.deletedAt ? new Date(data.deletedAt) : null,
     },
   });
   return 'applied';
 }
 
 async function ingestSupplierPayment(tx: Tx, uuid: string, data: Record<string, any>, allowed: number | null): Promise<IngestResult> {
-  if (await tx.supplierPayment.findUnique({ where: { uuid }, select: { id: true } })) return 'duplicate';
+  const known = await tx.supplierPayment.findUnique({
+    where: { uuid },
+    select: { id: true, deletedAt: true, createdById: true, amount: true, receipt: { select: { id: true, branchId: true } } },
+  });
+  if (known) {
+    // Sent again because it was reversed on the laptop.
+    if (!data.deletedAt || known.deletedAt) return 'duplicate';
+    assertMayReverse(known.createdById, known.receipt?.branchId, allowed);
+    await tx.supplierPayment.update({ where: { id: known.id }, data: { deletedAt: new Date(data.deletedAt) } });
+    await writeAudit(tx, { branchId: allowed ?? known.receipt?.branchId ?? null, entity: 'supplier.payment', entityId: known.id, action: 'REVERSE', details: { amount: Number(known.amount), fromLaptop: true } });
+    return 'updated';
+  }
   const supplierId = await idByUuid(tx, 'supplier', data.supplierUuid);
   if (supplierId == null) throw new Error('Unknown supplierUuid');
   const receipt = data.receiptUuid
@@ -713,6 +773,7 @@ async function ingestSupplierPayment(tx: Tx, uuid: string, data: Record<string, 
       uuid, supplierId, receiptId, amount: data.amount, method: data.method ?? 'BANK_TRANSFER',
       reference: data.reference ?? null, note: data.note ?? null,
       paidAt: data.paidAt ? new Date(data.paidAt) : undefined,
+      deletedAt: data.deletedAt ? new Date(data.deletedAt) : null,
     },
   });
   return 'applied';

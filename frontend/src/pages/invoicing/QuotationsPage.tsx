@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Download, Eye, FileText, Plus, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
+import { isCopy } from '../../lib/laptop';
 import { useApi } from '../../lib/useApi';
 import { useAuth } from '../../lib/auth';
 import { useCan } from '../../lib/permissions';
@@ -105,7 +106,7 @@ export default function QuotationsPage() {
         <RowActions>
           <RowAction to={quotationPath(r)} icon={<Eye className="h-4 w-4" />} label="Open quotation" />
           <RowAction onClick={() => download(r)} disabled={busy === r.id} icon={<Download className="h-4 w-4" />} label="Download PDF" />
-          {can('invoice.create') && (r.status === 'DRAFT' || role !== 'CASHIER') && (
+          {can('invoice.create') && !isCopy(r) && (r.status === 'DRAFT' || role !== 'CASHIER') && (
             <RowAction onClick={() => remove(r)} disabled={busy === r.id} icon={<Trash2 className="h-4 w-4" />} label="Delete quotation" tone="danger" />
           )}
         </RowActions>

@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
+import { isHeadOfficeToken } from './docNumber.js';
 
 /**
  * How the app on a branch laptop and its sync service talk: two rows in SyncState.
@@ -60,16 +61,23 @@ async function readStatus(db: Db) {
 
 /** What the Sync now button shows. */
 export async function syncStatus(db: Db) {
-  const [pressed, status, pending, refused] = await Promise.all([
+  const [pressed, status, pending, refused, loaded, left] = await Promise.all([
     pressCount(db),
     readStatus(db),
     // Sales, stock and documents. The activity log travels too, but a sign-in is not work waiting.
     db.outbox.count({ where: { syncedAt: null, NOT: { entity: 'auditLog' } } }),
     // Sent, but turned down by the main system; these are tried again every round.
     db.outbox.findFirst({ where: { syncedAt: null, attempts: { gt: 0 } }, orderBy: { id: 'asc' }, select: { entity: true, lastError: true } }),
+    db.syncState.findUnique({ where: { entity: 'history:loaded' } }),
+    db.syncState.findUnique({ where: { entity: 'history:left-out' } }),
   ]);
   return {
     laptop: true as const,
+    /** What its lists hold: only its own records, or every branch's (head office), once loaded. */
+    holds: !isHeadOfficeToken() ? ('own' as const) : loaded ? ('all' as const) : ('loading' as const),
+    /** When every branch's records were last brought up to date, and how many could not be stored here. */
+    recordsAt: loaded?.lastPulledAt ?? null,
+    leftOut: Object.values(JSON.parse(left?.cursor || '{}') as Record<string, { uuids: string[] }>).reduce((n, l) => n + l.uuids.length, 0),
     lastSuccessAt: status.lastSuccessAt,
     lastRoundAt: status.endedAt,
     problem: status.problem,

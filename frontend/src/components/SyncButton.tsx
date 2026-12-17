@@ -2,11 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { RefreshCw, X } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { setLaptop } from '../lib/laptop';
+import { setCoverage, setLaptop, syncedWhen, type Coverage } from '../lib/laptop';
 import { cn } from '../lib/utils';
 
 /** GET /api/sync/status. The website answers only `laptop: false`. */
-interface LaptopStatus {
+interface LaptopStatus extends Coverage {
   laptop: true;
   lastSuccessAt: string | null;
   lastRoundAt: string | null;
@@ -22,13 +22,7 @@ const GIVE_UP_MS = 60_000;
 
 const items = (n: number) => `${n} item${n === 1 ? '' : 's'}`;
 
-/** "16 Dec 2026, 15:55", in the laptop's own time. */
-function when(iso: string | null): string {
-  if (!iso) return 'Never synced';
-  const d = new Date(iso);
-  const date = d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-  return `${date}, ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
-}
+const when = (iso: string | null) => (iso ? syncedWhen(iso) : 'Never synced');
 
 function outcome(s: LaptopStatus, canManage: boolean): { tone: 'good' | 'bad'; text: string } {
   const held = s.pending > 0 ? ` ${items(s.pending)} waiting on this laptop; nothing is lost.` : '';
@@ -57,6 +51,7 @@ export function SyncButton() {
   const read = useCallback(async () => {
     const s = await api.get<Status>('/api/sync/status');
     setLaptop(s.laptop);
+    setCoverage(s.laptop ? s : null);
     if (alive.current) setStatus(s);
     return s;
   }, []);

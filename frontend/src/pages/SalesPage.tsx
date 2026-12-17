@@ -8,6 +8,7 @@ import { useCan } from '../lib/permissions';
 import { PAYMENT_METHODS, type PaymentMethod } from '../lib/categories';
 import type { ReopenedSale } from './PosPage';
 import { dateTime, fmt, money, num, startOfMonth, today } from '../lib/format';
+import { isCopy, saleNo, saleOrder } from '../lib/laptop';
 import { soldAs } from '../lib/packs';
 import { reprintSale } from '../lib/reprint';
 import { downloadCsv, downloadPdfReport } from '../lib/reportExport';
@@ -50,8 +51,9 @@ export default function SalesPage() {
   const [reopenError, setReopenError] = useState<string | null>(null);
 
   // What the server allows, so a cashier only sees buttons that will work.
-  const canFixPayment = (r: Sale) => !isVoid(r) && (canManage || (r.userId === user?.id && isToday(r.createdAt)));
+  const canFixPayment = (r: Sale) => !isCopy(r) && !isVoid(r) && (canManage || (r.userId === user?.id && isToday(r.createdAt)));
   const canReopen = (r: Sale) =>
+    !isCopy(r) &&
     !isVoid(r) &&
     (canManage || (can('sale.reopen') && r.userId === user?.id && Date.now() - new Date(r.createdAt).getTime() <= REOPEN_WINDOW_MIN * 60_000));
 
@@ -131,7 +133,7 @@ export default function SalesPage() {
       `sales-${from}-to-${to}.csv`,
       ['#', 'Date', 'Branch', 'Cashier', 'Payment', 'Items', 'Total', 'Status'],
       rows.map((r) => [
-        r.id,
+        saleNo(r.id).replace(/^#/, ''),
         dateTime(r.createdAt),
         r.branch?.name ?? '',
         r.user?.name ?? '',
@@ -153,7 +155,7 @@ export default function SalesPage() {
           headers: ['#', 'Date', 'Branch', 'Cashier', 'Payment', 'Items', 'Total', 'Status'],
           numeric: [5, 6],
           rows: rows.map((r) => [
-            r.id,
+            saleNo(r.id).replace(/^#/, ''),
             dateTime(r.createdAt),
             r.branch?.name ?? '—',
             r.user?.name ?? '—',
@@ -206,7 +208,7 @@ export default function SalesPage() {
   };
 
   const columns: Column<Sale>[] = [
-    { key: 'id', header: '#', accessor: (r) => r.id, sortable: true, render: (r) => <span className="font-mono text-xs">#{r.id}</span> },
+    { key: 'id', header: '#', accessor: (r) => saleOrder(r.id), sortable: true, render: (r) => <span className="font-mono text-xs">{saleNo(r.id)}</span> },
     { key: 'date', header: 'Date', accessor: (r) => r.createdAt, sortable: true, render: (r) => dateTime(r.createdAt) },
     { key: 'branch', header: 'Branch', accessor: (r) => r.branch?.name ?? '', render: (r) => r.branch?.name ?? '—' },
     { key: 'cashier', filter: 'select', header: 'Cashier', accessor: (r) => r.user?.name ?? '', render: (r) => r.user?.name ?? '—' },
@@ -231,19 +233,21 @@ export default function SalesPage() {
       render: (r) => (
         <RowActions>
           <RowAction onClick={() => setSelected(r)} icon={<Eye className="h-4 w-4" />} label="View sale" />
-          <RowAction
-            onClick={() => printSale(r)}
-            disabled={reprinting === r.id}
-            icon={<Printer className="h-4 w-4" />}
-            label="Reprint receipt (duplicate copy)"
-          />
+          {!isCopy(r) && (
+            <RowAction
+              onClick={() => printSale(r)}
+              disabled={reprinting === r.id}
+              icon={<Printer className="h-4 w-4" />}
+              label="Reprint receipt (duplicate copy)"
+            />
+          )}
           {canFixPayment(r) && (
             <RowAction onClick={() => openPayFix(r)} icon={<Wallet className="h-4 w-4" />} label="Fix payment (cash ↔ M-Pesa)" />
           )}
           {canReopen(r) && (
             <RowAction onClick={() => openReopen(r)} icon={<History className="h-4 w-4" />} label="Reopen in till (add missed items)" />
           )}
-          {canManage && !isVoid(r) && (
+          {canManage && !isCopy(r) && !isVoid(r) && (
             <RowAction onClick={() => openVoid(r)} icon={<Ban className="h-4 w-4" />} label="Void sale" tone="danger" />
           )}
         </RowActions>
@@ -300,7 +304,7 @@ export default function SalesPage() {
           <DataTable
             data={rows}
             columns={columns}
-            searchable={(r) => `${r.id} ${r.branch?.name ?? ''} ${r.user?.name ?? ''} ${r.paymentMethod} ${r.mpesaRef ?? ''}`}
+            searchable={(r) => `${saleNo(r.id)} ${r.branch?.name ?? ''} ${r.user?.name ?? ''} ${r.paymentMethod} ${r.mpesaRef ?? ''}`}
             searchPlaceholder="Search sales…"
             initialSort={{ key: 'date', dir: 'desc' }}
             emptyText="No sales in this period."
@@ -320,7 +324,7 @@ export default function SalesPage() {
       <Modal
         open={!!selected}
         onClose={() => setSelected(null)}
-        title={selected ? `Sale #${selected.id}` : ''}
+        title={selected ? `Sale ${saleNo(selected.id)}` : ''}
         wide
         footer={
           selected ? (
@@ -335,9 +339,11 @@ export default function SalesPage() {
                   <History className="h-4 w-4" /> Reopen in till
                 </Button>
               )}
-              <Button variant="outline" onClick={() => printSale(selected)} loading={reprinting === selected.id}>
-                <Printer className="h-4 w-4" /> Reprint receipt
-              </Button>
+              {!isCopy(selected) && (
+                <Button variant="outline" onClick={() => printSale(selected)} loading={reprinting === selected.id}>
+                  <Printer className="h-4 w-4" /> Reprint receipt
+                </Button>
+              )}
               <Button variant="outline" onClick={() => setSelected(null)}>
                 Close
               </Button>

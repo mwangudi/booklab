@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Eye, FileText, Plus, Receipt, Trash2, Truck, Wallet } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
+import { isCopy } from '../../lib/laptop';
 import { useApi } from '../../lib/useApi';
 import { useAuth } from '../../lib/auth';
 import { useCan } from '../../lib/permissions';
@@ -139,8 +140,8 @@ export default function InvoicesPage() {
       align: 'right',
       render: (r) => (
         <RowActions>
-          <RowAction to={invoicePath(r)} icon={<Eye className="h-4 w-4" />} label={r.status === 'DRAFT' ? 'Edit invoice' : 'View invoice'} />
-          {(r.balance ?? 0) > 0 && can('payment.record') && (
+          <RowAction to={invoicePath(r)} icon={<Eye className="h-4 w-4" />} label={r.status === 'DRAFT' && !isCopy(r) ? 'Edit invoice' : 'View invoice'} />
+          {(r.balance ?? 0) > 0 && !isCopy(r) && can('payment.record') && (
             <RowAction
               onClick={() => setPaying({ id: r.id, number: r.number, customerId: r.customerId, customerName: r.customer?.name, total: num(r.total), balance: r.balance ?? 0 })}
               icon={<Wallet className="h-4 w-4" />}
@@ -150,7 +151,7 @@ export default function InvoicesPage() {
           <RowAction onClick={() => printDoc(r.id, 'invoice')} disabled={busy === r.id} icon={<Receipt className="h-4 w-4" />} label="Print invoice" />
           <RowAction onClick={() => printDoc(r.id, 'delivery')} disabled={busy === r.id} icon={<Truck className="h-4 w-4" />} label="Print delivery note" />
           {/* Drafts can be thrown away by whoever raises invoices; cancelling an issued one is a manager's call. */}
-          {can('invoice.create') && (r.status === 'DRAFT' || (r.status === 'ISSUED' && role !== 'CASHIER')) && (
+          {can('invoice.create') && !isCopy(r) && (r.status === 'DRAFT' || (r.status === 'ISSUED' && role !== 'CASHIER')) && (
             <RowAction onClick={() => remove(r.id)} disabled={busy === r.id} icon={<Trash2 className="h-4 w-4" />} label="Cancel invoice" tone="danger" />
           )}
         </RowActions>

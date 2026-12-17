@@ -37,6 +37,7 @@ Branch desktop (offline)                     Cloud (master)
 | AuditLog | branch → cloud | append-only, idempotent by uuid |
 | Customer | both | added on a laptop: `customer`, once by uuid; edited there: `customerEdit`, changed fields with their old values, and a field the cloud has since changed keeps the cloud's (`src/lib/customerSync.ts`). Comes down by pull |
 | Book, Branch, User, Supplier | cloud → branch | `GET /api/sync/pull?since=`, upsert by uuid |
+| Sale, StockMovement, Invoice, Quotation, GoodsReceipt, payments, Expense | cloud → **head-office laptop only** | `GET /api/sync/history`, view-only copies; see [Head-office laptop](#head-office-laptop) |
 | Stock on-hand | cloud → branch (snapshot) | full snapshot of **that branch only** (every branch for a head-office laptop); see below |
 
 ### Why documents are upserted, not append-only
@@ -141,10 +142,22 @@ takes cash only.**
 A sync token issued for **Head office (all branches)** has no branch (`SyncToken.branchId`
 null, and the JWT carries `scope: "all"`; the guard refuses a branch-less token without
 it). Such a laptop pulls every branch's stock and every user's permissions, and may push
-documents for any branch, as an admin's own token already could. It still pulls no
-history. Its numbers carry `SYNC_DOC_CODE` (e.g. `ADM`) instead of a branch code, so a
+documents for any branch, as an admin's own token already could. Its numbers carry `SYNC_DOC_CODE` (e.g. `ADM`) instead of a branch code, so a
 Kapsabet invoice raised on it is `INV-2026-ADM-0001`, never colliding with the Kapsabet
 till's `INV-2026-KAP-…`. Install and conversion steps: [BRANCH-INSTALL.md](BRANCH-INSTALL.md).
+
+After each complete pull it also fetches history (`src/lib/historyFeed.ts` on the cloud,
+`src/sync-runner/history.ts` on the laptop):
+- Rows changed since a cursor per type (`SyncState` `history:<type>`: `updatedAt|id`), 500 at a
+  time, re-reading the last five minutes each round. Any write to these tables must therefore
+  move the row's `updatedAt`, including one that changes only its lines (see the product merge).
+- A copy's id is the cloud's, **negated**, so it never takes an id the laptop gives out, and
+  routes refuse to change it (`src/lib/copies.ts`). A new route that changes one of these
+  records needs the same check.
+- A record made on the laptop keeps its id and takes later changes from the cloud.
+- A row that names something not here yet is left out, listed in `SyncState` `history:left-out`,
+  asked for again the next round and then every ten minutes, and counted in the notice on each page.
+- It waits while the laptop has anything unsent, and it never touches stock on hand.
 
 ## Revoking a branch
 A branch token lasts ten years, so possession alone is not enough. Each one is

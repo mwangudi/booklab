@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Download, FileText, Wallet } from 'lucide-react';
+import { saleNo } from '../../lib/laptop';
 import { useApi } from '../../lib/useApi';
 import { useAuth } from '../../lib/auth';
 import { dateTime, fmt, money, num, today } from '../../lib/format';
@@ -78,7 +79,7 @@ export default function ZReportPage() {
           heading: 'Voided sales',
           headers: ['Sale #', 'Amount', 'Reason', 'Voided by'],
           numeric: [1],
-          rows: data.voids.map((v) => [`#${v.id}`, money(v.total), v.reason ?? '—', v.by]),
+          rows: data.voids.map((v) => [saleNo(v.id), money(v.total), v.reason ?? '—', v.by]),
         },
       ],
     });
@@ -225,7 +226,7 @@ export default function ZReportPage() {
                 <tbody>
                   {data?.voids.map((v) => (
                     <tr key={v.id}>
-                      <Td>#{v.id}</Td>
+                      <Td>{saleNo(v.id)}</Td>
                       <Td num>{money(v.total)}</Td>
                       <Td>{v.reason ?? '—'}</Td>
                       <Td>{v.by}</Td>

@@ -375,6 +375,12 @@ export async function bookRoutes(app: FastifyInstance) {
           stockMoved.push({ branch: branchNames.get(s.branchId) ?? String(s.branchId), quantity: qty, ...(blended != null ? { costPrice: blended } : {}) });
         }
 
+        // Their lines move to the kept product: mark them changed, so the head-office laptop's copies follow.
+        const holding = { where: { items: { some: { bookId: id } } }, data: { updatedAt: now } };
+        await tx.sale.updateMany(holding);
+        await tx.invoice.updateMany(holding);
+        await tx.quotation.updateMany(holding);
+        await tx.goodsReceipt.updateMany(holding);
         const move = { where: { bookId: id }, data: { bookId: keep.id } };
         const [sales, movements, invoiceLines, quotationLines, receiptLines, requestLines] = [
           (await tx.saleItem.updateMany(move)).count,

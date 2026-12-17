@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { ArrowLeft, Download, FileText, Plus, Wallet } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api, ApiError } from '../../lib/api';
+import { isCopy, useCoverage } from '../../lib/laptop';
 import { useApi } from '../../lib/useApi';
 import { useCan } from '../../lib/permissions';
 import { dateShort, fmt, money, num, today } from '../../lib/format';
@@ -29,6 +30,7 @@ export default function StatementPage() {
     return `/api/invoices/customers/${id}/statement?${p.toString()}`;
   }, [id, from, to]);
 
+  const coverage = useCoverage();
   const { data, loading, refresh } = useApi<Statement>(query, [query]);
   // The address may hold a link code; the invoice filter and payments need the numeric id.
   const customerId = data?.customer.id;
@@ -75,7 +77,7 @@ export default function StatementPage() {
       ],
     );
 
-  const unpaid = (invoices ?? []).filter((i) => i.status === 'ISSUED' || i.status === 'DELIVERED');
+  const unpaid = (invoices ?? []).filter((i) => !isCopy(i) && (i.status === 'ISSUED' || i.status === 'DELIVERED'));
 
   return (
     <div className="space-y-5">
@@ -244,7 +246,7 @@ export default function StatementPage() {
               <Input value={pay.reference} onChange={(e) => setPay((p) => ({ ...p, reference: e.target.value }))} />
             </FormField>
           </div>
-          <FormField label="Against invoice" hint="Optional — settles that invoice once fully paid.">
+          <FormField label="Against invoice" hint={`Optional — settles that invoice once fully paid.${coverage?.holds === 'all' ? ' Website invoices are paid on the website, so they are not listed.' : ''}`}>
             <Select2
               value={pay.invoiceId}
               onChange={(v) => setPay((p) => ({ ...p, invoiceId: v }))}
