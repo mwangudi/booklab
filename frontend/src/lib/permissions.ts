@@ -12,6 +12,7 @@ export type Capability =
   | 'payment.record'
   | 'sale.tierPrice'
   | 'sale.discount'
+  | 'sale.belowPrice'
   | 'price.edit'
   | 'stock.quantity.edit'
   | 'stock.intake'

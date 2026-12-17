@@ -3,6 +3,24 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-17 (version 1.0) — Discount in % or KES; selling below the set price; versioned documentation
+
+- Till: a discount can be typed as a percentage or as shillings, with a % / KES switch that the till
+  remembers. The cashier cap (10%) applies to both. Receipts and reports are unchanged: the sale has
+  always kept the shillings.
+- New permission, **Sell below the set price** (Administration → Permissions). Admins have it;
+  managers and cashiers only when an admin grants it, for a set time or until switched off. Before,
+  nobody could go below the set price at the till, the admin included. Cashiers who hold it can also
+  go below on invoices and quotations.
+- The till warns before recording such a sale, and the audit log keeps each one (`BELOW_SET_PRICE`)
+  with the set price and the price charged. A price of zero is still refused.
+- A sale made offline below the current set price is now kept and marked in the audit log. It used to
+  be refused when it was sent, for example after a price went up, and the till then dropped it.
+  A zero price or a product with no set price is still refused.
+- The price box on a cart line no longer snaps back while a price is being typed.
+- Documentation now carries a version, starting at 1.0: an index (docs/README.md), a staff guide and
+  a checklist for starting all branches in January 2027.
+
 ## 2026-12-17 — The Admin laptop shows every branch's sales and records
 
 - The head-office laptop now receives sales, stock history, invoices, quotations, goods receipts,

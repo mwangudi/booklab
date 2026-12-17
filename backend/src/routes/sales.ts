@@ -254,7 +254,8 @@ export async function saleRoutes(app: FastifyInstance) {
       });
     }
 
-    // The till may charge above the configured price but never below it.
+    // The till may charge above the configured price. Going below it needs `sale.belowPrice`:
+    // admins have it, and an admin can grant it to a person (Administration → Permissions).
     const overrides = await app.prisma.stock.findMany({
       where: { branchId, bookId: { in: body.items.map((i) => i.bookId) } },
       select: { bookId: true, quantity: true, price: true, priceWholesale: true, priceSchool: true, costPrice: true },
@@ -262,8 +263,10 @@ export async function saleRoutes(app: FastifyInstance) {
     const overrideByBook = new Map(overrides.map((o) => [o.bookId, o]));
     const packs = body.items.some((i) => i.pack) ? await packsByBook(app.prisma, body.items.map((i) => i.bookId)) : null;
     const packsChanged: Array<{ bookId: number; unit: string; size: number; price: number }> = [];
-    const underpriced: string[] = [];
+    const underpriced: Array<{ bookId: number; title: string; unit?: string; price: number; setPrice: number; quantity: number }> = [];
     const unpriced: string[] = [];
+    /** Offline lines sold by a pack nobody has a record of: never taken below their pieces' price. */
+    let unknownPackBelow = false;
     for (const item of body.items) {
       const book = bookById.get(item.bookId);
       if (!book) return reply.code(400).send({ error: `Unknown product in the sale (id ${item.bookId}).` });
@@ -276,6 +279,7 @@ export async function saleRoutes(app: FastifyInstance) {
         : body.priceTier === 'SCHOOL' ? Number(branchPrices?.priceSchool ?? book.priceSchool ?? retail)
         : retail;
       let floor = pieceFloor;
+      let unknownPack = false;
       if (item.pack) {
         const sold = item.pack;
         const now = packs?.get(item.bookId) ?? [];
@@ -289,6 +293,7 @@ export async function saleRoutes(app: FastifyInstance) {
           // that pack had, and flagged. A pack there is no record of is held to its pieces' price.
           const old = await recentPack(app.prisma, item.bookId, sold.size);
           floor = old ? packPrice(old, body.priceTier, pieceFloor) : round2(pieceFloor * sold.size);
+          unknownPack = !old;
           packsChanged.push({ bookId: item.bookId, ...sold });
         }
       }
@@ -299,15 +304,33 @@ export async function saleRoutes(app: FastifyInstance) {
         continue;
       }
       // Tolerate rounding noise from the client, but nothing more.
-      if ((item.pack?.price ?? item.unitPrice) < floor - 0.01) underpriced.push(`${book.title} (minimum ${floor.toFixed(2)}${item.pack ? ` per ${item.pack.unit}` : ''})`);
+      const price = item.pack?.price ?? item.unitPrice;
+      if (price < floor - 0.01) {
+        if (unknownPack) unknownPackBelow = true;
+        underpriced.push({
+          bookId: item.bookId, title: book.title, unit: item.pack?.unit, price, setPrice: round2(floor),
+          quantity: item.pack ? item.quantity / item.pack.size : item.quantity,
+        });
+      }
     }
     if (unpriced.length > 0) {
       return reply.code(400).send({
         error: `No price is set for: ${unpriced.join('; ')}. Set a price before selling.`,
       });
     }
+    let belowAllowed = true;
     if (underpriced.length > 0) {
-      return reply.code(400).send({ error: `These items are priced below the set price: ${underpriced.join('; ')}.` });
+      belowAllowed = await can(app.prisma, req.user, 'sale.belowPrice');
+      // The till applied the rule when it sold offline, but the price or the permission may have
+      // changed since, or someone else may be signed in as it is sent. The goods are gone and a
+      // refusal would drop the sale and its takings, so it is kept and marked for the owner.
+      if (!belowAllowed && (!offline || unknownPackBelow)) {
+        const list = underpriced.map((u) => `${u.title} (minimum ${u.setPrice.toFixed(2)}${u.unit ? ` per ${u.unit}` : ''})`).join('; ');
+        return reply.code(400).send({ error: `These items are priced below the set price: ${list}. An administrator can give you permission to sell below it.` });
+      }
+      // Below the set price is a decision; nothing at all is a price left out.
+      const free = underpriced.filter((u) => round2(u.price) <= 0);
+      if (free.length > 0) return reply.code(400).send({ error: `Enter a price for: ${free.map((u) => u.title).join('; ')}.` });
     }
 
     // Never sell what the branch does not have. The till already limits the basket
@@ -452,6 +475,10 @@ export async function saleRoutes(app: FastifyInstance) {
     });
     if (mpesaFlag) {
       await writeAudit(app.prisma, { ...actor(req), branchId, entity: 'sale', entityId: sale.id, action: 'MPESA_REF_FLAGGED', details: { ...mpesaFlag, recordedOffline: true } });
+    }
+    // Who sold what for less than its set price, for the owner to look back on.
+    if (underpriced.length > 0) {
+      await writeAudit(app.prisma, { ...actor(req), branchId, entity: 'sale', entityId: sale.id, action: 'BELOW_SET_PRICE', details: { lines: underpriced, ...(offline ? { recordedOffline: true } : {}), ...(belowAllowed ? {} : { withoutPermission: true }) } });
     }
     if (packsChanged.length > 0) {
       await writeAudit(app.prisma, { ...actor(req), branchId, entity: 'sale', entityId: sale.id, action: 'PACK_CHANGED_OFFLINE', details: { lines: packsChanged } });

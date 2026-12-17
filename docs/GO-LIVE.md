@@ -1,5 +1,9 @@
 # Go-live requirements
 
+> **Original plan from August 2026, kept for reference.** Much of it is done: the domain, nightly
+> backups, the real product list and the branch laptops. For January 2027 use
+> [JANUARY-START.md](JANUARY-START.md).
+
 What has to be in place before Booklab Bookshop stops being a demonstration and
 starts running the shop. Audited against the live server on 2026-08-13.
 

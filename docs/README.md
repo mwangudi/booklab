@@ -1,0 +1,37 @@
+# Booklab documentation
+
+**Current version: 1.0 (17 December 2026).** This is the version the branches start January 2027 on.
+
+## Which document to read
+
+| You are | Read |
+|---|---|
+| Selling or working in a branch | [STAFF-GUIDE.md](STAFF-GUIDE.md) |
+| Getting the branches ready for January | [JANUARY-START.md](JANUARY-START.md) |
+| Checking what changed and when | [../CHANGELOG.md](../CHANGELOG.md) |
+| Installing or updating a branch laptop | [BRANCH-INSTALL.md](BRANCH-INSTALL.md), [ADMIN-LAPTOP-SETUP.md](ADMIN-LAPTOP-SETUP.md) |
+| Changing or deploying the system | [RUNBOOK.md](RUNBOOK.md), [SETUP.md](SETUP.md), [DEPLOY.md](DEPLOY.md) |
+| Understanding how it is built | [ARCHITECTURE.md](ARCHITECTURE.md), [OFFLINE-SYNC.md](OFFLINE-SYNC.md), [CATALOGUE.md](CATALOGUE.md), [ROADMAP.md](ROADMAP.md) |
+
+[GO-LIVE.md](GO-LIVE.md) is the original plan from August 2026, kept for reference.
+
+## Versions
+
+| Version | Date | What it covers |
+|---|---|---|
+| 1.0 | 17 December 2026 | First numbered version: everything released up to this date |
+
+How the numbers work:
+
+- **Second number** (1.0 to 1.1): staff will notice something new or different.
+- **First number** (1.x to 2.0): the way the shop works changes, so staff need to be shown.
+- A fix that changes nothing staff do keeps the number. It is still listed by date in the changelog.
+
+With each new version, in the same commit as the change:
+
+1. Put the version beside the date in the changelog heading.
+2. Update the pages of the staff guide that the change affects, its version line and its "What changed" table.
+3. Add a row to the table above.
+
+Each version is tagged in git (`v1.0`), so the guide for any earlier version can be read again:
+`git show v1.0:docs/STAFF-GUIDE.md`.

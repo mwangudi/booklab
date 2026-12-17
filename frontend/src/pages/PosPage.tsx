@@ -35,7 +35,7 @@ interface CartLine {
   title: string;
   sku: string;
   unitPrice: number;
-  /** Admin-set price for the selected tier; the cashier may charge more but never less. */
+  /** Admin-set price for the selected tier; charging less needs the `sale.belowPrice` permission. */
   minPrice: number;
   /** How many of the unit: 2 dozen is 2. */
   quantity: number;
@@ -83,6 +83,46 @@ const storedReopen = (userId: number | undefined): ReopenedSale | null => {
   }
 };
 
+/**
+ * A cart line's price. What is typed is kept as typed until the box is left, so clearing it to
+ * type another price does not snap back; the cart takes each usable price as it is typed.
+ */
+function PriceInput({ value, min, label, title, className, onPrice, onRefused }: {
+  value: number;
+  /** The lowest price this person may charge. */
+  min: number;
+  label: string;
+  title: string;
+  className: string;
+  onPrice: (price: number) => void;
+  onRefused: (price: number) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const parse = (s: string) => Math.round(Number(s) * 100) / 100;
+  const usable = (n: number) => Number.isFinite(n) && n > 0 && n >= min;
+  return (
+    <input
+      value={draft ?? value}
+      inputMode="decimal"
+      aria-label={label}
+      title={title}
+      className={className}
+      onFocus={() => setDraft(String(value))}
+      onChange={(e) => {
+        const s = e.target.value.replace(',', '.');
+        if (!/^\d*\.?\d*$/.test(s)) return;
+        setDraft(s);
+        if (s && usable(parse(s))) onPrice(parse(s));
+      }}
+      onBlur={() => {
+        // Nothing typed, or a price this person may not charge: the set price again.
+        if (draft != null && !usable(parse(draft || '0'))) onRefused(parse(draft || '0'));
+        setDraft(null);
+      }}
+    />
+  );
+}
+
 type MpesaStage = 'idle' | 'pushing' | 'waiting' | 'success' | 'failed';
 interface MpesaState {
   stage: MpesaStage;
@@ -103,6 +143,7 @@ export default function PosPage() {
   // Lower price tiers and discounts past the cap are permissions (managers by default);
   // the server enforces both. An older session has no cap stored, so assume the default.
   const canUseTiers = can('sale.tierPrice');
+  const canSellBelow = can('sale.belowPrice');
   const maxDiscountPct = can('sale.discount') ? null : (user?.maxDiscountPct ?? 10);
   const { data: branches } = useBranches();
   const location = useLocation();
@@ -166,8 +207,16 @@ export default function PosPage() {
   const [cashGiven, setCashGiven] = useState('');
   /** A sale is only recorded after this second, deliberate click, so a stray tap can't ring one up. */
   const [confirming, setConfirming] = useState(false);
-  /** The discount as typed, in percent of the basket. The sale itself records the shillings. */
+  /** The discount as typed: a percentage of the basket or shillings off it. The sale records the shillings. */
   const [discount, setDiscount] = useState('');
+  // The till remembers which of the two it was last set to.
+  const [discountMode, setDiscountMode] = useState<'pct' | 'amount'>(() => {
+    try {
+      return localStorage.getItem('pos.discountMode') === 'amount' ? 'amount' : 'pct';
+    } catch {
+      return 'pct';
+    }
+  });
   /** A reopened sale's discount in exact shillings, used while the box and basket are as restored. */
   const [restoredDiscount, setRestoredDiscount] = useState<{ pct: string; amount: number; subtotal: number } | null>(null);
   const [discountReason, setDiscountReason] = useState('');
@@ -234,7 +283,7 @@ export default function PosPage() {
         size,
         title: row?.book.title ?? it.title,
         sku: row?.book.sku ?? it.sku,
-        unitPrice: Math.max(was, floor),
+        unitPrice: canSellBelow && was > 0 ? was : Math.max(was, floor),
         minPrice: floor,
         quantity: it.quantity / size,
         available: Math.max(row?.quantity ?? 0, sold),
@@ -249,13 +298,14 @@ export default function PosPage() {
     const restoredSubtotal = lines.reduce((sum, l) => sum + l.quantity * l.unitPrice, 0);
     const restoredPct = r.discount > 0 && restoredSubtotal > 0 ? String(Math.round((r.discount / restoredSubtotal) * 10000) / 100) : '';
     setDiscount(restoredPct);
+    if (restoredPct) setDiscountMode('pct');
     // The rounded percentage can be a few cents off the original; keep the original shillings
     // until the cashier changes the discount or the basket.
     setRestoredDiscount(restoredPct ? { pct: restoredPct, amount: r.discount, subtotal: restoredSubtotal } : null);
     setDiscountReason(r.discountReason ?? '');
     setDone(null);
     setCorrecting(r.saleId);
-  }, [stock, branchId, navigate, location.pathname]);
+  }, [stock, branchId, navigate, location.pathname, canSellBelow]);
 
   const filtered = useMemo(() => {
     const rows = stock ?? [];
@@ -344,19 +394,15 @@ export default function PosPage() {
       }),
     );
 
-  // Prices may be raised at the till but never dropped below the configured price.
-  const setPrice = (key: string, price: number) =>
-    setCart((prev) =>
-      prev.map((l) => {
-        if (l.key !== key) return l;
-        if (price < l.minPrice) {
-          setError(`${l.title} cannot be sold below ${money(l.minPrice)}${l.unit ? ` per ${l.unit}` : ''}.`);
-          return { ...l, unitPrice: l.minPrice };
-        }
-        setError(null);
-        return { ...l, unitPrice: price };
-      }),
-    );
+  // Prices may be raised at the till; below the set price only with permission.
+  const setPrice = (key: string, price: number) => {
+    setError(null);
+    setCart((prev) => prev.map((l) => (l.key === key ? { ...l, unitPrice: price } : l)));
+  };
+  const refusePrice = (l: CartLine, price: number) => {
+    setPrice(l.key, l.minPrice);
+    if (price > 0) setError(`${l.title} cannot be sold below ${money(l.minPrice)}${l.unit ? ` per ${l.unit}` : ''}. An administrator can give you permission.`);
+  };
 
   const removeLine = (key: string) => setCart((prev) => prev.filter((l) => l.key !== key));
 
@@ -373,20 +419,45 @@ export default function PosPage() {
   };
 
   const subtotal = cart.reduce((s, l) => s + l.quantity * l.unitPrice, 0);
-  // The discount is typed as a percentage of the basket, at most 100% and at most the
-  // person's own limit; the shillings it comes to are what the sale records.
-  const discountPctTyped = Math.max(0, num(discount));
-  // Over 100% is a typing slip: nothing is applied and the sale waits until it is corrected.
-  const discountInvalid = discountPctTyped > 100;
-  const discountPct = discountInvalid ? 0 : Math.min(discountPctTyped, maxDiscountPct ?? 100);
+  // The discount is typed as a percentage of the basket or as shillings, at most the whole
+  // basket and at most the person's own limit; the shillings are what the sale records.
+  const byAmount = discountMode === 'amount';
+  const discountTyped = Math.max(0, num(discount));
+  const cents = (v: number) => Math.round(v * 100) / 100;
+  // More than the whole basket is a typing slip: nothing is applied and the sale waits until it is corrected.
+  const discountInvalid = cart.length > 0 && (byAmount ? discountTyped > subtotal + 0.005 : discountTyped > 100);
+  const maxDiscountAmount = maxDiscountPct == null ? subtotal : Math.min(Math.round(subtotal * maxDiscountPct) / 100, subtotal);
+  const keepRestored =
+    !byAmount && restoredDiscount != null && discount === restoredDiscount.pct && Math.abs(subtotal - restoredDiscount.subtotal) < 0.005;
+  const discountAmount = keepRestored
+    ? Math.min(restoredDiscount.amount, maxDiscountAmount)
+    : discountInvalid ? 0
+    : Math.min(byAmount ? cents(discountTyped) : Math.round(subtotal * discountTyped) / 100, maxDiscountAmount);
+  const discountPct = byAmount ? (subtotal > 0 ? (discountAmount / subtotal) * 100 : 0) : discountInvalid ? 0 : Math.min(discountTyped, maxDiscountPct ?? 100);
   // More than half off is allowed but unusual: flagged in the cart and again before recording.
   const discountLarge = discountPct > 50;
-  const keepRestored =
-    restoredDiscount != null && discount === restoredDiscount.pct && Math.abs(subtotal - restoredDiscount.subtotal) < 0.005;
-  const discountAmount = keepRestored
-    ? Math.min(restoredDiscount.amount, subtotal, maxDiscountPct == null ? subtotal : Math.round(subtotal * maxDiscountPct) / 100)
-    : Math.min(Math.round(subtotal * discountPct) / 100, subtotal);
-  const discountCapped = maxDiscountPct != null && discountPctTyped > maxDiscountPct;
+  const discountCapped = maxDiscountPct != null && !discountInvalid && !(keepRestored && restoredDiscount.amount <= maxDiscountAmount + 0.005) && (byAmount ? discountTyped > maxDiscountAmount + 0.005 : discountTyped > maxDiscountPct);
+  /** Switch between % and shillings, keeping the discount already given. */
+  const changeDiscountMode = (m: 'pct' | 'amount') => {
+    if (m === discountMode) return;
+    if (discountAmount <= 0) setDiscount('');
+    else if (m === 'amount') setDiscount(String(discountAmount));
+    else {
+      // Two decimals of a percent can miss the shillings by a little, so those are kept as they are.
+      const pct = String(cents((discountAmount / subtotal) * 100));
+      setDiscount(pct);
+      setRestoredDiscount({ pct, amount: discountAmount, subtotal });
+    }
+    setDiscountMode(m);
+    try {
+      localStorage.setItem('pos.discountMode', m);
+    } catch {
+      /* the choice just isn't remembered */
+    }
+  };
+  /** Lines going for less than their set price, and by how much in all. */
+  const belowLines = cart.filter((l) => l.unitPrice < l.minPrice - 0.005);
+  const belowBy = belowLines.reduce((s, l) => s + (l.minPrice - l.unitPrice) * l.quantity, 0);
   const pctLabel = (v: number) => v.toLocaleString('en-KE', { maximumFractionDigits: 2 });
   const total = subtotal - discountAmount;
   const change = method === 'CASH' && cashGiven ? num(cashGiven) - total : 0;
@@ -864,19 +935,25 @@ export default function PosPage() {
                       </div>
                       <div className="flex items-center gap-1 text-xs text-muted-foreground">
                         <span>@</span>
-                        <input
+                        <PriceInput
                           value={l.unitPrice}
-                          onChange={(e) => setPrice(l.key, Number(e.target.value) || 0)}
-                          title={`Minimum ${money(l.minPrice)}`}
+                          min={canSellBelow ? 0 : l.minPrice}
+                          label={`Price of ${l.title}`}
+                          title={canSellBelow ? `Set price ${money(l.minPrice)}` : `Minimum ${money(l.minPrice)}`}
+                          onPrice={(p) => setPrice(l.key, p)}
+                          onRefused={(p) => refusePrice(l, p)}
                           className={cn(
                             'w-20 text-right rounded-md border bg-background px-1.5 py-1 text-sm font-mono outline-none focus:border-primary',
-                            l.unitPrice > l.minPrice ? 'border-[#1a7a4a]' : 'border-input',
+                            l.unitPrice > l.minPrice ? 'border-[#1a7a4a]' : l.unitPrice < l.minPrice ? 'border-[#c98a1b]' : 'border-input',
                           )}
                         />
                       </div>
                     </div>
                     {l.unitPrice > l.minPrice && (
                       <div className="mt-1 text-right text-[11px] text-muted-foreground">Set price {money(l.minPrice)}</div>
+                    )}
+                    {l.unitPrice < l.minPrice && (
+                      <div className="mt-1 text-right text-[11px] font-medium text-[#8a5a00]">Below the set price {money(l.minPrice)}</div>
                     )}
                     <div className="mt-1.5 flex items-baseline justify-between gap-2">
                       <span className="text-[11px] text-muted-foreground">{l.unit ? `${fmt(l.quantity)} ${l.unit} = ${fmt(l.quantity * l.size)} ${base}` : ''}</span>
@@ -939,24 +1016,40 @@ export default function PosPage() {
                       type="number"
                       inputMode="decimal"
                       min="0"
-                      max={maxDiscountPct ?? 100}
-                      step="0.5"
+                      max={byAmount ? maxDiscountAmount : (maxDiscountPct ?? 100)}
+                      step={byAmount ? 'any' : '0.5'}
                       placeholder="0"
                       value={discount}
                       onChange={(e) => setDiscount(e.target.value)}
                       disabled={cart.length === 0}
-                      className="font-mono text-right pr-8"
-                      aria-describedby="pos-discount-unit"
+                      className="font-mono text-right"
                     />
-                    <span id="pos-discount-unit" className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">%</span>
+                  </div>
+                  <div className="inline-flex shrink-0 rounded-lg border border-border bg-muted/40 p-0.5" role="group" aria-label="Discount as">
+                    {([['pct', '%', 'Percentage'], ['amount', 'KES', 'Amount in shillings']] as const).map(([m, text, name]) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => changeDiscountMode(m)}
+                        aria-pressed={discountMode === m}
+                        aria-label={name}
+                        title={name}
+                        className={cn(
+                          'h-9 min-w-[2.75rem] px-2 rounded-md text-sm font-medium transition-colors',
+                          discountMode === m ? 'bg-primary text-primary-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground hover:bg-background',
+                        )}
+                      >
+                        {text}
+                      </button>
+                    ))}
                   </div>
                 </div>
                 {discountCapped ? (
                   <p className="text-xs text-[#9b2626]">
-                    You can discount at most {maxDiscountPct}%. {money(discountAmount)} is applied. Ask a manager for more.
+                    You can discount at most {maxDiscountPct}%{byAmount ? ` (${money(maxDiscountAmount)})` : ''}. {money(discountAmount)} is applied. Ask a manager for more.
                   </p>
                 ) : discountInvalid ? (
-                  <p className="text-xs text-[#9b2626]">A discount can be at most 100%. Correct it to complete the sale.</p>
+                  <p className="text-xs text-[#9b2626]">{byAmount ? `The discount is more than the sale (${money(subtotal)}).` : 'A discount can be at most 100%.'} Correct it to complete the sale.</p>
                 ) : discountAmount > 0 ? (
                   <p className="text-xs text-muted-foreground text-right">{pctLabel(discountPct)}% of {money(subtotal)} = {money(discountAmount)}</p>
                 ) : null}
@@ -1044,6 +1137,11 @@ export default function PosPage() {
           )}
           {discountLarge && (
             <Alert tone="amber">This sale has a discount of more than 50%. Make sure that is intended.</Alert>
+          )}
+          {belowLines.length > 0 && (
+            <Alert tone="amber">
+              {belowLines.length === 1 ? `${belowLines[0].title} is` : `${belowLines.length} items are`} below the set price, {money(belowBy)} less in all. This is recorded in the activity log.
+            </Alert>
           )}
           <div className="flex justify-between">
             <span className="text-muted-foreground">Items</span>

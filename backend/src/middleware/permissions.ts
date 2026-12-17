@@ -15,6 +15,7 @@ export const CAPABILITIES = [
   'payment.record',
   'sale.tierPrice',
   'sale.discount',
+  'sale.belowPrice',
   'price.edit',
   'stock.quantity.edit',
   'stock.intake',
@@ -35,6 +36,7 @@ export const CAPABILITY_LABELS: Record<Capability, { label: string; hint: string
   'payment.record':      { label: 'Record customer payments',   hint: 'Receive payment against a customer account or invoice' },
   'sale.tierPrice':      { label: 'Wholesale & school prices',  hint: 'Sell at the till at wholesale or school prices' },
   'sale.discount':       { label: 'Discount past the cap',      hint: 'Give more than the cashier discount cap at the till' },
+  'sale.belowPrice':     { label: 'Sell below the set price',   hint: 'Type a price lower than the set one at the till. For cashiers, also on invoices and quotations' },
   'price.edit':          { label: 'Change branch prices',       hint: 'Set this branch’s prices (cashiers: retail, not below the catalogue)' },
   'stock.quantity.edit': { label: 'Change stock counts',        hint: 'Key in a quantity or upload a stock take (cashiers: 3 a day per product)' },
   'stock.intake':        { label: 'Record stock intake',        hint: 'Add stock received at the branch' },
@@ -51,8 +53,8 @@ export const CAPABILITY_LABELS: Record<Capability, { label: string; hint: string
 const ROLE_DEFAULTS: Record<string, Capability[]> = {
   ADMIN: [...CAPABILITIES],
   // The products grid rewrites prices and stock in bulk, and a merge cannot be undone:
-  // admins only, unless granted.
-  MANAGER: CAPABILITIES.filter((c) => c !== 'product.gridEdit' && c !== 'product.merge'),
+  // admins only, unless granted. So is selling below the set price at the till.
+  MANAGER: CAPABILITIES.filter((c) => c !== 'product.gridEdit' && c !== 'product.merge' && c !== 'sale.belowPrice'),
   // Reopening voids the sale first, so cashiers get it only when an admin grants it.
   CASHIER: ['customer.view', 'invoice.create', 'price.edit', 'stock.quantity.edit', 'stock.intake'],
 };

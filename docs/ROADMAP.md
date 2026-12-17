@@ -3,8 +3,8 @@
 Where the system actually stands. Everything below was checked against the live
 server and the code, not from memory.
 
-For what has to happen before the shop trades on this for real, see
-[GO-LIVE.md](GO-LIVE.md). For what shipped when, see [../CHANGELOG.md](../CHANGELOG.md).
+For what has to happen before every branch trades on this in January 2027, see
+[JANUARY-START.md](JANUARY-START.md). For what shipped when, see [../CHANGELOG.md](../CHANGELOG.md).
 
 ## Built and running in production
 
@@ -14,8 +14,8 @@ duplicates, and voids that return the stock and take the sale out of revenue. Th
 till catalogue is ordered by what that branch actually sells.
 
 **Stock** — per-branch quantities, intake, inter-branch transfers, bulk stock
-take from a count sheet, and a full movement history behind every change. Prices
-cannot be sold below the shop's price, and cashiers are held to three quantity
+take from a count sheet, and a full movement history behind every change. Only admins,
+and people they grant it to, can sell below the set price, and cashiers are held to three quantity
 corrections per product per day.
 
 **Credit trading** — customers, invoices, delivery notes, statements with ageing;
@@ -42,15 +42,14 @@ keep selling for up to two hours without a connection. See
   return-to-stock for one line of a sale. Nobody has asked for it yet.
 - **Purchase orders.** Goods received records what arrived; there is no ordering
   step before it.
-- **Customer-facing anything** — no online ordering, no customer login.
+- **Online ordering** — the website has a catalogue and quotation requests, but no
+  ordering, payment or customer login.
 - **Email.** The system sends none, so there is no password reset by mail; an
   admin resets passwords.
 
 ## Known gaps
 
-- **Branch laptops have never been deployed.** The runtime is built and proven
-  end to end against production, but `branch/install-services.ps1` has not been
-  run on real hardware.
+- **Kapsabet has no laptop connected.** Luanda, Mumias and the head office do.
 - **A phone must be online once** before it can sell offline, because the
   catalogue is cached on first load.
 - **Payroll, M-Pesa and stock-on-hand do not sync** to a branch. Payroll is
@@ -71,4 +70,4 @@ These are in [GO-LIVE.md](GO-LIVE.md) with the detail, but in short:
 | Services bound to `0.0.0.0` | done: the API listens on 127.0.0.1 only |
 | Domain | live at www.booklabbookshop.co.ke |
 | M-Pesa | still `MPESA_ENV=mock` |
-| Demo data | still live |
+| Demo data | replaced by the real product list, October 2026 |

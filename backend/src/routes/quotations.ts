@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { authGuard, branchScope, isAdmin, ownsBranchRecord } from '../middleware/authGuard.js';
-import { requireAnyCapability, requireCapability } from '../middleware/permissions.js';
+import { can, requireAnyCapability, requireCapability } from '../middleware/permissions.js';
 import { auditRequest } from '../lib/audit.js';
 import { asVatMode } from '../lib/enums.js';
 import { refuseCopy } from '../lib/copies.js';
@@ -146,7 +146,7 @@ export async function quotationRoutes(app: FastifyInstance) {
     // As with invoices, a manager quotes for their own branch; only an admin picks another.
     const branchId = isAdmin(req) ? body.branchId ?? req.user.branchId ?? null : req.user.branchId ?? null;
     if (req.user.role === 'CASHIER') {
-      const problem = await cashierPriceProblem(app.prisma, branchId, body.priceTier, items);
+      const problem = await cashierPriceProblem(app.prisma, branchId, body.priceTier, items, await can(app.prisma, req.user, 'sale.belowPrice'));
       if (problem) return reply.code(400).send({ error: problem });
     }
 
@@ -219,7 +219,7 @@ export async function quotationRoutes(app: FastifyInstance) {
       ? before.items.map((i) => ({ bookId: i.bookId, description: i.description, unit: i.unit, packSize: i.packSize, unitPrice: n(i.unitPrice) }))
       : null);
     if (toCheck && req.user.role === 'CASHIER') {
-      const problem = await cashierPriceProblem(app.prisma, branchId, priceTier, toCheck);
+      const problem = await cashierPriceProblem(app.prisma, branchId, priceTier, toCheck, await can(app.prisma, req.user, 'sale.belowPrice'));
       if (problem) return reply.code(400).send({ error: problem });
     }
     const priced = source ? priceLines(source, vatMode, chargeVat) : null;

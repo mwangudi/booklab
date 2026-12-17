@@ -273,7 +273,7 @@ export function priceLines(items: LineInput[], vatMode: 'EXCLUSIVE' | 'INCLUSIVE
 
 /**
  * A cashier may raise invoices (and quotations), but not below the price the shop has
- * set for the document's tier. The floor is the lower of the branch's and the catalogue's tier
+ * set for the document's tier, unless an admin has granted them `sale.belowPrice`. The floor is the lower of the branch's and the catalogue's tier
  * price, so the price the editor suggests is always accepted. Lines with no
  * catalogue product (a service, a delivery charge) move no stock and are not checked.
  */
@@ -282,6 +282,8 @@ export async function cashierPriceProblem(
   branchId: number | null,
   priceTier: string,
   items: Array<{ bookId?: number | null; description: string; unit: string; packSize: number; unitPrice: unknown }>,
+  /** They hold `sale.belowPrice`: any price will do, except none. */
+  mayGoBelow = false,
 ): Promise<string | null> {
   const ids = items.map((i) => i.bookId).filter((x): x is number => x != null);
   if (ids.length === 0) return null;
@@ -310,8 +312,10 @@ export async function cashierPriceProblem(
     const floor = pack ? Math.min(packPrice(pack, priceTier, catalogue), packPrice(pack, priceTier, branch)) : Math.min(catalogue, branch);
     const price = Number(it.unitPrice);
     if (floor <= 0 && price <= 0) problems.push(`${b.title} (no price set)`);
-    else if (floor > 0 && price < floor - 0.01) problems.push(`${b.title} (minimum ${floor.toFixed(2)}${pack ? ` per ${it.unit}` : ''})`);
+    else if (mayGoBelow && price <= 0) problems.push(`${b.title} (enter a price)`);
+    else if (!mayGoBelow && floor > 0 && price < floor - 0.01) problems.push(`${b.title} (minimum ${floor.toFixed(2)}${pack ? ` per ${it.unit}` : ''})`);
   }
+  if (problems.length && mayGoBelow) return `These lines need a price: ${problems.join('; ')}.`;
   return problems.length ? `These lines are below the ${priceTier.toLowerCase()} price: ${problems.join('; ')}. Ask a manager.` : null;
 }
 
@@ -577,7 +581,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
     // A manager raises documents for their own branch; only an admin picks another.
     const branchId = isAdmin(req) ? body.branchId ?? req.user.branchId ?? null : req.user.branchId ?? null;
     if (req.user.role === 'CASHIER') {
-      const problem = await cashierPriceProblem(app.prisma, branchId, body.priceTier, items);
+      const problem = await cashierPriceProblem(app.prisma, branchId, body.priceTier, items, await can(app.prisma, req.user, 'sale.belowPrice'));
       if (problem) return reply.code(400).send({ error: problem });
     }
 
@@ -670,7 +674,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
     // Changing the lines or the tier must not take a cashier's invoice below the set price.
     if (req.user.role === 'CASHIER' && (body.items || body.priceTier)) {
       const lines = items ?? before.items;
-      const problem = await cashierPriceProblem(app.prisma, before.branchId, body.priceTier ?? before.priceTier, lines);
+      const problem = await cashierPriceProblem(app.prisma, before.branchId, body.priceTier ?? before.priceTier, lines, await can(app.prisma, req.user, 'sale.belowPrice'));
       if (problem) return reply.code(400).send({ error: problem });
     }
 

@@ -4,8 +4,8 @@ Multi-branch retail platform for **Booklab Bookshop** — “For Quality, For Yo
 
 ## What it does
 1. **Catalogue & stock across branches** — sell books, textbooks, exercise books, story books, **stationery**, **lab equipment** and computer supplies; the catalogue category doubles as the product type, with per-branch on-hand quantities and stock intake recorded as sync-safe movement events. Products can be **archived** (soft delete) without losing sales history, and loaded in bulk from a **CSV import**.
-2. **Point of sale** — fast POS with **M-Pesa STK push** (Safaricom Daraja; Paybill or Till, configurable), **price tiers** (retail / wholesale / school), **discounts** taken as an amount off the basket, and **EPOS receipt printing** on 58mm or 80mm thermal printers. The catalogue puts each branch's **best sellers first**. Receipts can be **reprinted**, always stamped as duplicates.
-3. **Financial controls** — **void/reverse a sale** (stock is returned and revenue excluded), **inter-branch stock transfers**, and a full **stock movement history** showing who changed what. Prices cannot be dropped below the admin's price; discounts are recorded on the sale with a reason so revenue stays net of them.
+2. **Point of sale** — fast POS with **M-Pesa STK push** (Safaricom Daraja; Paybill or Till, configurable), **price tiers** (retail / wholesale / school), **discounts** typed as a percentage or an amount off the basket, and **EPOS receipt printing** on 58mm or 80mm thermal printers. The catalogue puts each branch's **best sellers first**. Receipts can be **reprinted**, always stamped as duplicates.
+3. **Financial controls** — **void/reverse a sale** (stock is returned and revenue excluded), **inter-branch stock transfers**, and a full **stock movement history** showing who changed what. Only admins, and people they grant it to, can sell below the set price; discounts are recorded on the sale with a reason so revenue stays net of them.
 4. **Expenditure** — record rent, salary, utilities, supplies, marketing and misc expenses per branch.
 5. **Payroll** — employees (with or without a system login), monthly payroll runs and Kenyan statutory deductions (PAYE, NSSF, SHIF, Housing Levy) with **editable rates**. Closing a run posts the cost straight into the P&L.
 6. **Reports** — P&L, sales, stock valuation, **daily Z-report** (cash-up) and a **re-order report**, each per branch and exportable to **CSV and PDF**.
@@ -18,7 +18,7 @@ Multi-branch retail platform for **Booklab Bookshop** — “For Quality, For Yo
 
 Plus the shared infrastructure: JWT auth with role + branch scoping and a store-and-forward sync engine so branch desktops keep working without internet and reconcile with the cloud when connected.
 
-See [CHANGELOG.md](CHANGELOG.md) for the release history.
+Documentation is versioned: start at [docs/README.md](docs/README.md). See [CHANGELOG.md](CHANGELOG.md) for the release history.
 
 ## Repository layout
 ```

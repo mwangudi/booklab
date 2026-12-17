@@ -114,6 +114,9 @@ Past catches worth remembering:
 
 ## 5. Commit and push
 
+If staff will notice the change, give it a version number and update the staff guide in the same
+commit. The rule is in [README.md](README.md#versions).
+
 - Add a CHANGELOG entry at the top, dated, in plain language for the PM. Say what
   changed and any migration name.
 - Commit on `develop`. Author is `Admin <mwangudi@gmail.com>`, the same as the pharma
