@@ -1,6 +1,6 @@
 # Booklab documentation
 
-**Current version: 1.0 (17 December 2026).** This is the version the branches start January 2027 on.
+**Current version: 1.1 (20 December 2026).**
 
 ## Which document to read
 
@@ -19,6 +19,7 @@
 
 | Version | Date | What it covers |
 |---|---|---|
+| 1.1 | 20 December 2026 | The same item joins its line on invoices and quotations, also when sold by the pack. Save button under the items |
 | 1.0 | 17 December 2026 | First numbered version: everything released up to this date |
 
 How the numbers work:

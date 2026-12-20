@@ -83,6 +83,13 @@ export default function InvoiceEditorPage() {
   const [notes, setNotes] = useState('');
   const [lines, setLines] = useState<Line[]>([blankLine()]);
   const [error, setError] = useState<string | null>(null);
+  /** Saved with the button under the items: the outcome is shown there too, not only at the top of the page. */
+  const [footSave, setFootSave] = useState<'asked' | 'saved' | null>(null);
+  useEffect(() => {
+    if (footSave !== 'saved') return;
+    const t = window.setTimeout(() => setFootSave(null), 6000);
+    return () => window.clearTimeout(t);
+  }, [footSave]);
   /** Set by the first save attempt: from then on missing fields are marked too, and clear as they are filled. */
   const [attempted, setAttempted] = useState(false);
   /** Told when duplicate lines were combined. */
@@ -91,11 +98,19 @@ export default function InvoiceEditorPage() {
    * A product picked again is added to its existing line: that line glows for a moment and is
    * scrolled to, with a note under it, so the picker that vanished doesn't look like nothing happened.
    */
-  const [merged, setMerged] = useState<{ uid: number; text: string; glow: boolean } | null>(null);
+  const [merged, setMerged] = useState<{
+    uid: number;
+    text: string;
+    glow: boolean;
+    /** It went onto a line by the pack: how many, so they can be moved to a line of single pieces. */
+    byPack?: number;
+  } | null>(null);
   useEffect(() => {
     if (!merged) return;
     if (merged.glow) document.querySelector(`[data-line="${merged.uid}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     // The glow fades after 2 s; the note stays a little longer, then goes.
+    // One that offers a choice stays until it is answered or the lines change.
+    if (!merged.glow && merged.byPack) return;
     const t = window.setTimeout(() => setMerged((m) => (m !== merged ? m : m.glow ? { ...m, glow: false } : null)), merged.glow ? 2000 : 6000);
     return () => window.clearTimeout(t);
   }, [merged]);
@@ -194,7 +209,29 @@ export default function InvoiceEditorPage() {
     const s = rowOf(lines[i].bookId);
     const pack = packOf(s?.book, unit);
     const priced = s && (pack || lines[i].packSize > 1 || packOf(s.book, lines[i].unit));
+    setMerged(null);
+    // Now sold the same way, at the same price, as another line of this product: the two become one.
+    const next: Line = { ...lines[i], unit, packSize: pack?.size ?? 1, ...(priced ? { unitPrice: String(unitPriceOf(s, priceTier, unit)) } : {}) };
+    const other = s && lines[i].unit !== unit && lines[i].delivered === 0 ? lines.findIndex((l, j) => j !== i && l.bookId === s.bookId && sameTerms(l, next)) : -1;
+    if (s && other >= 0) {
+      const newQty = r2q(num(lines[other].quantity) + num(next.quantity));
+      setLines((p) => p.map((l, idx) => (idx === other ? { ...l, quantity: String(newQty) } : l)).filter((_, idx) => idx !== i));
+      setMerged({ uid: lines[other].uid, text: `${s.book.title} was already on this invoice by the ${unit}, so the two lines were joined (${num(next.quantity)} more): quantity is now ${newQty}.`, glow: true });
+      return;
+    }
     setLine(i, { unit, packSize: pack?.size ?? 1, ...(priced ? { unitPrice: String(unitPriceOf(s, priceTier, unit)) } : {}) });
+  };
+
+  /** Just added to a line by the pack, but single pieces were meant: take them off it and give them their own line. */
+  const moveToPieces = () => {
+    const at = lines.findIndex((l) => l.uid === merged?.uid);
+    const s = rowOf(lines[at]?.bookId ?? null);
+    const n = merged?.byPack;
+    setMerged(null);
+    if (!s || !n) return;
+    const b = s.book;
+    const loose: Line = { ...blankLine(), bookId: b.id, description: b.title, unit: b.unit || 'Piece', packSize: 1, quantity: String(n), unitPrice: String(unitPriceOf(s, priceTier, null)), vatRate: String(num(b.vatRate)) };
+    setLines((p) => p.flatMap((l, idx) => (idx === at ? [{ ...l, quantity: String(r2q(num(l.quantity) - n)) }, loose] : [l])));
   };
 
   /** Picking a product fills the description, unit, price and VAT rate. */
@@ -204,15 +241,24 @@ export default function InvoiceEditorPage() {
     const s = rowOf(Number(bookIdStr));
     if (!s) return;
     const b = s.book;
-    // Already on the invoice: add to that line rather than start a second one. A line by the
-    // pack is left alone: loose pieces go on a line of their own.
-    const other = lines.findIndex((l, j) => j !== i && l.bookId === b.id && l.packSize === 1);
+    // Already on the invoice: add to that line rather than start a second one. A line of
+    // single pieces comes first; on a line by the pack it adds packs, and offers pieces instead.
+    const on = (want: (l: Line) => boolean) => lines.findIndex((l, j) => j !== i && l.bookId === b.id && want(l));
+    const other = on((l) => l.packSize === 1) >= 0 ? on((l) => l.packSize === 1) : on(() => true);
     if (other >= 0 && lines[i].delivered === 0) {
       const add = Math.max(1, num(lines[i].quantity) || 1);
       const newQty = r2q(num(lines[other].quantity) + add);
       setLines((p) => p.map((l, idx) => (idx === other ? { ...l, quantity: String(newQty) } : l)).filter((_, idx) => idx !== i));
       setLineNotice(null);
-      setMerged({ uid: lines[other].uid, text: `${b.title} is already on this invoice, so it was added to this line: quantity is now ${newQty}.`, glow: true });
+      const by = lines[other].packSize > 1 ? `${lines[other].unit} of ${lines[other].packSize}` : null;
+      setMerged({
+        uid: lines[other].uid,
+        text: by
+          ? `${b.title} is already on this invoice by the ${by}, so ${add} more ${lines[other].unit} (${r2q(add * lines[other].packSize)} ${b.unit || 'Piece'}) went on this line: quantity is now ${newQty}.`
+          : `${b.title} is already on this invoice, so it was added to this line: quantity is now ${newQty}.`,
+        glow: true,
+        byPack: by ? add : undefined,
+      });
       return;
     }
     setLineNotice(null);
@@ -353,7 +399,8 @@ export default function InvoiceEditorPage() {
       })),
   });
 
-  const save = async () => {
+  const save = async (fromFoot = false) => {
+    setFootSave(fromFoot ? 'asked' : null);
     setError(null);
     setLineNotice(null);
     setAttempted(true);
@@ -380,11 +427,13 @@ export default function InvoiceEditorPage() {
       if (isEdit) {
         await api.patch(`/api/invoices/${id}`, body);
         setAttempted(false);
+        if (fromFoot) setFootSave('saved');
         refresh();
         refreshShelf();
       } else {
         const created = await api.post<Invoice>('/api/invoices', body);
         setAttempted(false);
+        if (fromFoot) setFootSave('saved');
         navigate(invoicePath(created), { replace: true });
       }
     } catch (err) {
@@ -395,6 +444,7 @@ export default function InvoiceEditorPage() {
   };
 
   const act = async (path: string, fail: string, body?: unknown) => {
+    setFootSave(null);
     setSaving(true);
     setError(null);
     try {
@@ -460,7 +510,7 @@ export default function InvoiceEditorPage() {
               </>
             )}
             {!readOnly && (
-              <Button onClick={save} loading={saving}>
+              <Button onClick={() => save()} loading={saving}>
                 <Save className="h-4 w-4" /> {isEdit ? 'Save changes' : 'Create invoice'}
               </Button>
             )}
@@ -636,7 +686,7 @@ export default function InvoiceEditorPage() {
                   className={`grid grid-cols-12 gap-2 items-start rounded-lg border p-2.5 transition-[background-color,border-color,box-shadow] duration-700 ${glow ? 'border-primary bg-primary/10 ring-2 ring-primary/60' : 'border-border'}`}
                 >
                   {/* One column: pick a product (its full name is shown) or type a free-text line. */}
-                  <div className="col-span-12 lg:col-span-5">
+                  <div className="col-span-12 lg:col-span-4 xl:col-span-5">
                     <FormField label={i === 0 ? 'Item description' : ''} error={le.description}>
                       {l.bookId == null && l.free ? (
                         <div className="flex items-center gap-2">
@@ -725,12 +775,13 @@ export default function InvoiceEditorPage() {
                     </FormField>
                   </div>
                   {/* Same label + input-height box as the fields, so these line up with the inputs. */}
-                  <div className="col-span-6 lg:col-span-1 text-right">
+                  <div className="col-span-8 lg:col-span-3 xl:col-span-2 flex items-start gap-2">
+                  <div className="flex-1 min-w-0 text-right">
                     <FormField label={i === 0 ? 'Total' : ''}>
-                      <div className="h-[38px] flex items-center justify-end whitespace-nowrap font-mono text-sm font-semibold">{money(raw)}</div>
+                      <div className="h-[38px] flex items-center justify-end leading-tight font-mono text-sm font-semibold">{money(raw)}</div>
                     </FormField>
                   </div>
-                  <div className="col-span-2 lg:col-span-1">
+                  <div className="w-8 shrink-0">
                     <FormField label={i === 0 ? '\u00a0' : ''}>
                     <div className="h-[38px] flex items-center justify-end">
                     {!fixed && lines.length > 1 && (
@@ -746,9 +797,15 @@ export default function InvoiceEditorPage() {
                     </div>
                     </FormField>
                   </div>
+                  </div>
                   {merged?.uid === l.uid && (
                     <div role="status" className="col-span-12 text-xs font-medium text-primary">
                       {merged.text}
+                      {merged.byPack && (
+                        <button type="button" onClick={moveToPieces} className="ml-2 rounded-md border border-primary px-2 py-1 font-semibold hover:bg-primary hover:text-primary-foreground">
+                          No, put {merged.byPack} {rowOf(l.bookId)?.book.unit || 'Piece'} on a separate line
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -758,10 +815,19 @@ export default function InvoiceEditorPage() {
 
           {/* Also at the foot of the list, so a long invoice needs no scrolling back up. */}
           {!readOnly && (
-            <div>
-              <Button size="sm" variant="outline" onClick={() => setLines((p) => [...p, blankLine()])}>
-                <Plus className="h-3.5 w-3.5" /> Add line
-              </Button>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Button size="sm" variant="outline" onClick={() => setLines((p) => [...p, blankLine()])}>
+                  <Plus className="h-3.5 w-3.5" /> Add line
+                </Button>
+                <div className="flex items-center gap-3">
+                  {footSave === 'saved' && <span role="status" className="text-sm font-medium text-[#1a7a4a]">Saved</span>}
+                  <Button size="sm" onClick={() => save(true)} loading={saving}>
+                    <Save className="h-3.5 w-3.5" /> {isEdit ? 'Save changes' : 'Create invoice'}
+                  </Button>
+                </div>
+              </div>
+              {footSave === 'asked' && error && <Alert tone="red">{error}</Alert>}
             </div>
           )}
 

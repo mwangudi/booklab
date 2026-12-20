@@ -1,6 +1,6 @@
 # Booklab staff guide
 
-**Version 1.0, 17 December 2026**
+**Version 1.1, 20 December 2026**
 
 How to use Booklab day to day. Sign in at **www.booklabbookshop.co.ke/login** with your own username and password.
 
@@ -51,6 +51,7 @@ Open **Sales** and choose the sale.
 
 - **Quotation:** a price offer. It does not move stock. VAT is off unless you tick it.
 - **Invoice:** saved as a draft, then issued, then delivered. Stock goes down on delivery.
+- **Adding an item twice:** pick the product again and it joins the line already there. If that line is by the bundle or dozen, one more bundle or dozen is added; press the button under the line if you meant single pieces.
 - **Payment:** open the invoice and press **Record payment**. Type what was received; the invoice shows what is still owed.
 - **Customer statement:** open the customer to see everything invoiced, paid and owed.
 
@@ -94,6 +95,7 @@ It works from the next time that person opens or refreshes the app with internet
 
 | Version | Date | Changes |
 |---|---|---|
+| 1.1 | 20 Dec 2026 | The same item joins its line on invoices and quotations, also by the bundle or dozen. Save button under the items too |
 | 1.0 | 17 Dec 2026 | Discount as % or KES. Selling below the set price, for the admin and anyone they choose. Admin laptop shows every branch's records |
 | Before 1.0 | 16 Dec 2026 | **Sync now** button. Customers added on a laptop reach the website. Products and prices changed on the website only. Faster stock pages |
 | | 15 Dec 2026 | Selling by the dozen, box or bundle. Your own units of measure. VAT on quotations |

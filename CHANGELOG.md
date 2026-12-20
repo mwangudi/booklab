@@ -3,6 +3,17 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-20 (version 1.1) — The same item joins its line; save from the bottom of an invoice
+
+- Invoices and quotations: picking a product again adds to its line even when that line is by the
+  pack (Bundle of 25). Since packs came in on 15 December it started a second line instead.
+- It adds packs, says how many pieces that is, and offers a button to put that number of single
+  pieces on a separate line.
+- Changing a line's unit to match another line of the same product, at the same price, joins the two.
+- Invoices and quotations have the save button under the items too, beside Add line. It says
+  "Saved", or why it could not save, right there.
+- Fixed: a line total of KES 1,000 or more ran into the VAT % box.
+
 ## 2026-12-17 (version 1.0) — Discount in % or KES; selling below the set price; versioned documentation
 
 - Till: a discount can be typed as a percentage or as shillings, with a % / KES switch that the till
