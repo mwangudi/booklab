@@ -7,6 +7,7 @@
 | You are | Read |
 |---|---|
 | Selling or working in a branch | [STAFF-GUIDE.md](STAFF-GUIDE.md) |
+| Looking for the steps of one job, with pictures | [HOW-TO.md](HOW-TO.md) |
 | Getting the branches ready for January | [JANUARY-START.md](JANUARY-START.md) |
 | Checking what changed and when | [../CHANGELOG.md](../CHANGELOG.md) |
 | Installing or updating a branch laptop | [BRANCH-INSTALL.md](BRANCH-INSTALL.md), [ADMIN-LAPTOP-SETUP.md](ADMIN-LAPTOP-SETUP.md) |
