@@ -45,8 +45,8 @@ export default function UserUpsertPage() {
     if (!email.trim()) return setError('Email is required.');
     if (username.trim() && !/^[a-z0-9][a-z0-9._-]{2,59}$/.test(username.trim().toLowerCase()))
       return setError('A username must be at least 3 characters: lower-case letters, numbers, dots, dashes or underscores.');
-    if (!isEdit && password.length < 6) return setError('Password must be at least 6 characters.');
-    if (isEdit && password && password.length < 6) return setError('Password must be at least 6 characters.');
+    if (!isEdit && password.length < 8) return setError('Password must be at least 8 characters.');
+    if (isEdit && password && password.length < 8) return setError('Password must be at least 8 characters.');
 
     setSaving(true);
     try {
@@ -111,7 +111,7 @@ export default function UserUpsertPage() {
             <FormField label="Branch" hint="Leave unset for administrators / head office.">
               <BranchSelect value={branchId} onChange={setBranchId} includeAll allLabel="No branch (HQ)" />
             </FormField>
-            <FormField label={isEdit ? 'New password' : 'Password *'} hint={isEdit ? 'Leave blank to keep current password.' : 'At least 6 characters.'}>
+            <FormField label={isEdit ? 'New password' : 'Password *'} hint={isEdit ? 'Leave blank to keep the current one; otherwise at least 8 characters.' : 'At least 8 characters.'}>
               <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" autoComplete="new-password" />
             </FormField>
           </div>

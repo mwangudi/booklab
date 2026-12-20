@@ -7,7 +7,7 @@ import { auditRequest, writeAudit } from '../lib/audit.js';
 import { highestInSeries, isRef, newRef } from '../lib/docNumber.js';
 import { kenyaYear, priceLines } from './invoices.js';
 import { SYNC_ROLE } from '../lib/outbox.js';
-import { HISTORY, historyPage, type HistoryEntity } from '../lib/historyFeed.js';
+import { BRANCH_HISTORY, HISTORY, historyPage, type HistoryEntity } from '../lib/historyFeed.js';
 import { requestSync, syncStatus } from '../lib/syncStatus.js';
 import { ingestCustomer, ingestCustomerEdit } from '../lib/customerSync.js';
 import { PACK_FIELDS, round2 } from '../lib/packs.js';
@@ -270,19 +270,19 @@ export async function syncRoutes(app: FastifyInstance) {
   });
 
   // Sales, stock movements, documents, payments and expenses for the head-office laptop, which
-  // shows every branch's. A branch laptop never gets another branch's, so it gets none of this.
+  // shows every branch's. A branch laptop gets its own branch's sales and expenses, nothing else.
   // ?sale=<changed at>|<id>&invoice=… : what to send, and after which row ('' for all).
   app.get('/history', { preHandler: guard }, async (req, reply) => {
-    if (tokenBranchId(req) != null) return reply.code(403).send({ error: 'History goes to a head-office laptop only.' });
+    const branchId = tokenBranchId(req);
     const query = req.query as Partial<Record<HistoryEntity, string>>;
     const out: Partial<Record<HistoryEntity, Awaited<ReturnType<typeof historyPage>>>> = {};
-    for (const entity of HISTORY) {
+    for (const entity of branchId == null ? HISTORY : BRANCH_HISTORY) {
       const after = query[entity];
       if (after === undefined) continue;
       const [at, id] = String(after).split('|');
       const cursor = after ? { at: new Date(at), id: Number(id) } : null;
       if (cursor && (Number.isNaN(cursor.at.getTime()) || !Number.isInteger(cursor.id) || Math.abs(cursor.id) > 2_147_483_647)) return reply.code(400).send({ error: `Invalid position for ${entity}` });
-      out[entity] = await historyPage(app.prisma, entity, cursor);
+      out[entity] = await historyPage(app.prisma, entity, cursor, branchId);
     }
     return out;
   });
@@ -522,7 +522,7 @@ async function ingestInvoice(tx: Tx, uuid: string, data: Record<string, any>, al
     deletedAt: data.deletedAt ? new Date(data.deletedAt) : null,
   };
 
-  const existing = await tx.invoice.findUnique({ where: { uuid }, select: { id: true, ref: true } });
+  const existing = await tx.invoice.findUnique({ where: { uuid }, select: { id: true, ref: true, saleId: true } });
   // The link code: once an invoice has one here it never changes (links to it may be
   // saved). Otherwise the laptop's, if well-formed and not held by another invoice, else
   // a fresh one.
@@ -535,6 +535,10 @@ async function ingestInvoice(tx: Tx, uuid: string, data: Record<string, any>, al
   const inv = existing
     ? await tx.invoice.update({ where: { id: existing.id }, data: { ...fields, ref } })
     : await tx.invoice.create({ data: { uuid, ...fields, ref, createdAt: data.createdAt ? new Date(data.createdAt) : undefined } });
+
+  // The sale came first, on its own. Other laptops may have it as cash: send it again, now marked
+  // as the invoice's (see markOnAccount).
+  if (saleId != null && existing?.saleId !== saleId) await tx.sale.update({ where: { id: saleId }, data: { updatedAt: new Date() } });
 
   await tx.invoiceItem.deleteMany({ where: { invoiceId: inv.id } });
   for (const [i, it] of (Array.isArray(data.items) ? data.items : []).entries()) {

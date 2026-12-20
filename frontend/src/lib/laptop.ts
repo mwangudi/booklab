@@ -38,28 +38,38 @@ const subscribe = (f: () => void) => {
 export const LAPTOP_PRODUCTS =
   'Products and prices are changed on the main website, www.booklabbookshop.co.ke. The change then reaches this laptop by itself.';
 
+export const LAPTOP_SUPPLIERS = 'Suppliers are added and changed on the main website, www.booklabbookshop.co.ke. Then press Sync now here.';
+
 export const LAPTOP_UNITS = 'Units are changed on the main website, www.booklabbookshop.co.ke. The change then reaches this laptop by itself.';
 
 export const useLaptop = () => useSyncExternalStore(subscribe, () => laptop);
 
 /**
- * What a laptop's lists hold: its own records only, every branch's (the head-office laptop), or
- * every branch's but still arriving. Null on the website and until the server has answered.
+ * What a laptop's lists hold: its own records only; those and its branch's website sales and
+ * expenses; every branch's (the head-office laptop); or every branch's but still arriving. Null on
+ * the website and until the server has answered.
  */
-export type Holds = 'own' | 'loading' | 'all';
+export type Holds = 'own' | 'branch' | 'loading' | 'all';
 export interface Coverage {
   holds: Holds;
-  /** Every branch's records: as of when, and how many could not be copied. */
+  /** Records made elsewhere: as of when, from when (`branch` only), and how many could not be copied. */
   recordsAt: string | null;
+  recordsFrom?: string | null;
   leftOut: number;
 }
 let coverage: Coverage | null = null;
 export function setCoverage(c: Coverage | null) {
-  if (c?.holds === coverage?.holds && c?.recordsAt === coverage?.recordsAt && c?.leftOut === coverage?.leftOut) return;
-  coverage = c && { holds: c.holds, recordsAt: c.recordsAt, leftOut: c.leftOut };
+  if (c?.holds === coverage?.holds && c?.recordsAt === coverage?.recordsAt && c?.recordsFrom === coverage?.recordsFrom && c?.leftOut === coverage?.leftOut) return;
+  coverage = c && { holds: c.holds, recordsAt: c.recordsAt, recordsFrom: c.recordsFrom, leftOut: c.leftOut };
   listeners.forEach((f) => f());
 }
 export const useCoverage = () => useSyncExternalStore(subscribe, () => coverage);
+
+/** A laptop that belongs to one branch, not the head-office one. Until it has said which, taken as a branch's. */
+export const useBranchLaptop = () => {
+  const holds = useCoverage()?.holds;
+  return useLaptop() && holds !== 'all' && holds !== 'loading';
+};
 
 /** "16 Dec 2026, 15:55", in the laptop's own time. */
 export function syncedWhen(iso: string): string {
@@ -68,7 +78,7 @@ export function syncedWhen(iso: string): string {
   return `${date}, ${d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`;
 }
 
-/** On the head-office laptop, a record made elsewhere has a negative id: the website's, negated. It can only be viewed. */
+/** On a laptop, a record made elsewhere has a negative id: the website's, negated. It can only be viewed. */
 export const isCopy = (r: { id: number } | null | undefined) => !!r && r.id < 0;
 export const COPY_NOTE = 'This was recorded on the website or at another branch, so it can only be viewed here. Change it on www.booklabbookshop.co.ke.';
 

@@ -3,6 +3,21 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-20 (version 1.2) — Branch laptops show their branch's website sales
+
+- A branch laptop now receives its own branch's sales and expenses recorded on the website, at each
+  sync: the last 90 days the first time, then every change. They show as "Web #59", can be viewed
+  there and are changed only on the website. Other branches' records are still never sent to it.
+- So its Daily Z-report, Profit & Loss and sales report match the website as of the last sync. A
+  delivered website invoice is marked INVOICE there, so it is not counted as cash in the drawer.
+- An M-Pesa code already used on the website for that branch is refused at the laptop's till.
+- Transfers are refused on a branch laptop, and the button is hidden. The website would have refused
+  the receiving half, and the laptop would then have stopped receiving stock figures.
+- Suppliers are added and changed on the website only. One added on a laptop never reached it, and
+  the website then refused that supplier's deliveries.
+- The user form asks for a password of at least 8 characters, as the system requires. It said 6.
+- A how-to guide with pictures, docs/HOW-TO.md.
+
 ## 2026-12-20 (version 1.1) — The same item joins its line; save from the bottom of an invoice
 
 - Invoices and quotations: picking a product again adds to its line even when that line is by the

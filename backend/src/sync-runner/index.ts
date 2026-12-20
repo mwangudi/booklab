@@ -22,7 +22,7 @@ async function cycle(branch: PrismaClient, caughtUp: boolean) {
   const pull = await pullMaster(branch, CLOUD, TOKEN, pending === 0);
   // After the pull, and only a whole one: it brings the products and customers these records name.
   // Not before earlier reversals are queued, or the main system's copy would undo them here.
-  const history = caughtUp && isHeadOfficeToken(TOKEN) && pull.complete ? await pullHistory(branch, CLOUD, TOKEN) : undefined;
+  const history = caughtUp && pull.complete ? await pullHistory(branch, CLOUD, TOKEN, isHeadOfficeToken(TOKEN)) : undefined;
   return { push, pull, pending, history };
 }
 

@@ -9,6 +9,7 @@ import type { Supplier, SupplierBalance } from '../../types';
 import { DataTable, type Column } from '../../components/DataTable';
 import { Alert, Button, Card, FormField, Input, KpiCard, Loading, Modal, PageHeader, RowAction, RowActions, Textarea } from '../../components/ui';
 import { recordKey } from '../../lib/recordLink';
+import { LAPTOP_SUPPLIERS, useLaptop } from '../../lib/laptop';
 
 const blank = {
   name: '',
@@ -24,6 +25,7 @@ const blank = {
 };
 
 export default function SuppliersPage() {
+  const laptop = useLaptop();
   const [showArchived, setShowArchived] = useState(false);
   const { data: suppliers, loading, refresh } = useApi<Supplier[]>(
     `/api/goods-receipts/suppliers${showArchived ? '?archived=only' : ''}`,
@@ -152,7 +154,7 @@ export default function SuppliersPage() {
       align: 'right',
       render: (s) => (
         <RowActions>
-          {s.deletedAt ? (
+          {s.deletedAt ? !laptop && (
             <RowAction
               onClick={() => act(() => api.post(`/api/goods-receipts/suppliers/${s.id}/restore`), 'Could not restore.')}
               icon={<ArchiveRestore className="h-4 w-4" />}
@@ -161,13 +163,15 @@ export default function SuppliersPage() {
           ) : (
             <>
               <RowAction to={`/suppliers/${recordKey(s)}/statement`} icon={<FileText className="h-4 w-4" />} label="Statement / reconciliation" />
-              <RowAction onClick={() => openEdit(s)} icon={<Pencil className="h-4 w-4" />} label="Edit supplier" />
-              <RowAction
-                onClick={() => act(() => api.delete(`/api/goods-receipts/suppliers/${s.id}`), 'Could not archive.')}
-                icon={<Archive className="h-4 w-4" />}
-                label="Archive supplier"
-                tone="danger"
-              />
+              {!laptop && <RowAction onClick={() => openEdit(s)} icon={<Pencil className="h-4 w-4" />} label="Edit supplier" />}
+              {!laptop && (
+                <RowAction
+                  onClick={() => act(() => api.delete(`/api/goods-receipts/suppliers/${s.id}`), 'Could not archive.')}
+                  icon={<Archive className="h-4 w-4" />}
+                  label="Archive supplier"
+                  tone="danger"
+                />
+              )}
             </>
           )}
         </RowActions>
@@ -197,6 +201,7 @@ export default function SuppliersPage() {
         }
       />
 
+      {laptop && <p className="text-xs text-muted-foreground">{LAPTOP_SUPPLIERS}</p>}
       {error && !open && <Alert tone="red">{error}</Alert>}
 
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
@@ -219,9 +224,11 @@ export default function SuppliersPage() {
             pageSize={12}
             rowKey={(s) => s.id}
             actionSlot={
-              <Button onClick={openNew}>
-                <Plus className="h-4 w-4" /> New supplier
-              </Button>
+              laptop ? undefined : (
+                <Button onClick={openNew}>
+                  <Plus className="h-4 w-4" /> New supplier
+                </Button>
+              )
             }
           />
         )}

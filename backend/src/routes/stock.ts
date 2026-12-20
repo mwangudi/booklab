@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { authGuard, requireRole, branchScope, enforceWriteBranch, isAdmin } from '../middleware/authGuard.js';
 import { can, requireCapability } from '../middleware/permissions.js';
-import { mainSiteOnly, onLaptop, PRODUCTS_ON_MAIN_SITE } from '../lib/mainSite.js';
+import { mainSiteOnly, onLaptop, PRODUCTS_ON_MAIN_SITE, transfersNotOnBranchLaptop } from '../lib/mainSite.js';
 import { SYNC_ROLE, enqueueOutbox, recordMovement } from '../lib/outbox.js';
 import { actor, auditRequest, writeAudit } from '../lib/audit.js';
 import { DUE_WINDOW_DAYS, FULL_COUNT_SHARE, daysUntil, nextDueAfter, scheduleStatus, startOfDay, type Frequency } from '../lib/stockTakeSchedule.js';
@@ -778,7 +778,7 @@ export async function stockRoutes(app: FastifyInstance) {
   });
 
   // Move stock between branches. Recorded as a paired OUT/IN movement.
-  app.post('/transfer', { preHandler: requireRole('ADMIN', 'MANAGER') }, async (req, reply) => {
+  app.post('/transfer', { preHandler: [requireRole('ADMIN', 'MANAGER'), transfersNotOnBranchLaptop] }, async (req, reply) => {
     const body = transferSchema.parse(req.body);
     const mergedProblem = await mergedProductProblem(app.prisma, [body.bookId]);
     if (mergedProblem) return reply.code(409).send({ error: mergedProblem });

@@ -1,10 +1,11 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { HISTORY, type HistoryEntity } from '../lib/historyFeed.js';
+import { BRANCH_HISTORY, HISTORY, type HistoryEntity } from '../lib/historyFeed.js';
 import { isRef, newRef } from '../lib/docNumber.js';
 
 /**
- * The head-office laptop's copy of what the other branches and the website recorded, so its
- * lists and reports match the main system as of the last sync (see lib/historyFeed.ts).
+ * A laptop's copy of what was recorded elsewhere, so its lists and reports match the main system
+ * as of the last sync (see lib/historyFeed.ts): everything from every branch on the head-office
+ * laptop; on a branch laptop, its own branch's sales and expenses.
  *
  * - A copy has a negative id: the main system's number, negated. It can never take a number this
  *   laptop gives its own records, and the app refuses to change it (lib/copies.ts).
@@ -16,6 +17,9 @@ import { isRef, newRef } from '../lib/docNumber.js';
 type Json = Record<string, any>;
 type Tx = Prisma.TransactionClient;
 export const HISTORY_LOADED = 'history:loaded';
+/** A branch laptop only: what it was first sent goes back to here. */
+export const HISTORY_FROM = 'history:from';
+const BRANCH_DAYS = 90;
 
 /** Asked for again each round, for rows saved out of order by a slow save on the main system. */
 const OVERLAP_MS = 5 * 60_000;
@@ -71,12 +75,17 @@ const docTerms = (r: Json) => ({
   chargeVat: r.chargeVat, vatMode: r.vatMode, subtotal: r.subtotal, vatTotal: r.vatTotal, total: r.total,
 });
 
-async function applyRow(tx: Tx, entity: HistoryEntity, r: Json): Promise<void> {
+async function applyRow(tx: Tx, entity: HistoryEntity, r: Json, since: string | null): Promise<void> {
   const db = (tx as any)[entity];
   const updatedAt = date(r.updatedAt)!;
   const mine = await db.findUnique({ where: { uuid: r.uuid } });
-  // Already as the main system has it.
-  if (mine && mine.updatedAt.getTime() === updatedAt.getTime()) return;
+  // Older than this laptop's copies go back, and only touched again now: a few of them would make an
+  // earlier month look complete.
+  if (!mine && since && new Date(r.createdAt) < new Date(since)) return;
+  // A copied sale that was an invoice's, where the invoices do not come down (see markOnAccount).
+  const onAccount = entity === 'sale' && r.onAccount === true && !(mine?.id > 0);
+  // Already as the main system has it. (A laptop's invoice reaches it just after its sale.)
+  if (mine && mine.updatedAt.getTime() === updatedAt.getTime() && !(onAccount && mine.paymentMethod !== 'INVOICE')) return;
   const stamps = { updatedAt, deletedAt: date(r.deletedAt) };
   const save = async (fields: Json, onlyNew: Json = {}): Promise<number> => {
     const data = { ...fields, ...stamps };
@@ -91,7 +100,7 @@ async function applyRow(tx: Tx, entity: HistoryEntity, r: Json): Promise<void> {
       const id = await save({
         branchId: await need(tx, 'branch', r.branchUuid), userId: await need(tx, 'user', r.userUuid),
         subtotal: r.subtotal, discount: r.discount, discountReason: r.discountReason, total: r.total,
-        paymentMethod: r.paymentMethod, mpesaRef: r.mpesaRef, priceTier: r.priceTier,
+        paymentMethod: onAccount ? 'INVOICE' : r.paymentMethod, mpesaRef: r.mpesaRef, priceTier: r.priceTier,
         voidedAt: date(r.voidedAt), voidedById: await optional(tx, 'user', r.voidedByUuid), voidReason: r.voidReason,
       }, { ...made, reprintCount: r.reprintCount });
       await saveLines(tx, 'saleItem', { saleId: id }, r.items, (l) => ({
@@ -164,11 +173,11 @@ async function applyRow(tx: Tx, entity: HistoryEntity, r: Json): Promise<void> {
 }
 
 /** Apply rows together, unless something here became unsent meanwhile. */
-const applyBatch = (branch: PrismaClient, entity: HistoryEntity, rows: Json[]) =>
+const applyBatch = (branch: PrismaClient, entity: HistoryEntity, rows: Json[], since: string | null) =>
   branch.$transaction(async (tx) => {
     // The activity log does not touch these records, and grows with every sign-in.
     if ((await tx.outbox.count({ where: { syncedAt: null, NOT: { entity: 'auditLog' } } })) > 0) throw new Unsent();
-    for (const r of rows) await applyRow(tx, entity, r);
+    for (const r of rows) await applyRow(tx, entity, r, since);
   }, { timeout: 60_000, maxWait: 10_000 });
 
 /** The laptop was busy (someone selling), not the row at fault: carry on next round. */
@@ -185,7 +194,7 @@ const LEFT_OUT = 'history:left-out';
 const put = (db: PrismaClient, entity: string, cursor: string, extra: { lastPulledAt?: Date } = {}) =>
   db.syncState.upsert({ where: { entity }, create: { entity, cursor, ...extra }, update: { cursor, ...extra } });
 
-export async function pullHistory(branch: PrismaClient, cloudBase: string, token: string): Promise<{ state: 'done' | 'waiting' | 'unsupported'; rows: number; skipped: number }> {
+export async function pullHistory(branch: PrismaClient, cloudBase: string, token: string, headOffice: boolean): Promise<{ state: 'done' | 'waiting' | 'unsupported'; rows: number; skipped: number }> {
   let rows = 0;
   const saved = new Map((await branch.syncState.findMany({ where: { entity: { startsWith: 'history:' } } })).map((x) => [x.entity, x.cursor ?? '']));
   const leftOut = JSON.parse(saved.get(LEFT_OUT) || '{}') as LeftOut;
@@ -196,20 +205,27 @@ export async function pullHistory(branch: PrismaClient, cloudBase: string, token
     const url = new URL(`${cloudBase}/api/sync/history`);
     for (const w of want) url.searchParams.set(w.entity, w.after ?? '');
     const res = await fetch(url.toString(), { headers: { authorization: `Bearer ${token}` } });
-    if (res.status === 404) return null; // a main system not yet updated
+    // A main system not yet updated. (A refused token has already failed the push or pull before this.)
+    if (res.status === 404 || (res.status === 403 && !headOffice)) return null;
     if (!res.ok) throw new Error(`history failed: ${res.status} ${await res.text()}`);
     return (await res.json()) as Partial<Record<HistoryEntity, { rows: Json[]; more: boolean }>>;
   };
 
+  const wanted: readonly HistoryEntity[] = headOffice ? HISTORY : BRANCH_HISTORY;
+  let start: string | null = null;
+  if (!headOffice) {
+    start = saved.get(HISTORY_FROM) ?? new Date(Date.now() - BRANCH_DAYS * 86_400_000).toISOString();
+  }
   const retry = skipped() > 0 && performance.now() - retriedAt > RETRY_MS;
   const before = (at: string, ms: number) => `${new Date(Date.parse(at) - ms).toISOString()}|0`;
-  const first = await fetchPages(HISTORY.map((entity) => {
+  const first = await fetchPages(wanted.map((entity) => {
     const at = saved.get(`history:${entity}`)?.split('|')[0];
     const from = retry ? leftOut[entity]?.from : undefined;
     const starts = [at && before(at, OVERLAP_MS), from && before(from, 1)].filter((x): x is string => !!x).sort();
-    return { entity, after: starts[0] ?? null };
+    return { entity, after: starts[0] ?? (start && `${start}|0`) };
   }));
   if (!first) return result('unsupported');
+  if (start && !saved.has(HISTORY_FROM)) await put(branch, HISTORY_FROM, start);
 
   const noteRow = (entity: HistoryEntity, r: Json, ok: boolean) => {
     const l = leftOut[entity];
@@ -225,7 +241,7 @@ export async function pullHistory(branch: PrismaClient, cloudBase: string, token
   /** Save a batch, or row by row when one of them cannot be stored: it must not hold back the rest. */
   const apply = async (entity: HistoryEntity, batch: Json[]) => {
     try {
-      await applyBatch(branch, entity, batch);
+      await applyBatch(branch, entity, batch, start);
       rows += batch.length;
       batch.forEach((r) => noteRow(entity, r, true));
     } catch (e) {
@@ -241,7 +257,7 @@ export async function pullHistory(branch: PrismaClient, cloudBase: string, token
   };
 
   // In this order, each to its end: a movement or invoice names its sale, a payment its invoice.
-  for (const entity of HISTORY) {
+  for (const entity of wanted) {
     let page = first[entity];
     while (page) {
       for (let i = 0; i < page.rows.length; i += BATCH) {

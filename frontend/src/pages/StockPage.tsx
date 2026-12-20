@@ -4,7 +4,7 @@ import { ArrowLeftRight, Boxes, Grid3x3, History, PackagePlus, SlidersHorizontal
 import { api, ApiError } from '../lib/api';
 import { useApi } from '../lib/useApi';
 import { useAuth } from '../lib/auth';
-import { useLaptop } from '../lib/laptop';
+import { useBranchLaptop, useLaptop } from '../lib/laptop';
 import { useCan } from '../lib/permissions';
 import { PRODUCT_CATEGORIES } from '../lib/categories';
 import { BranchSelect, useBranches } from '../components/BranchSelect';
@@ -82,6 +82,8 @@ export default function StockPage() {
   const canGridEdit = useCan()('product.gridEdit');
   // Prices come to a branch laptop from the main website and are not changed there.
   const laptop = useLaptop();
+  // It may change only its own branch's stock.
+  const branchLaptop = useBranchLaptop();
   const [gridMode, setGridMode] = useState(false);
   const [gridDirty, setGridDirty] = useState(0);
   const [gridCategory, setGridCategory] = useState('');
@@ -312,7 +314,7 @@ export default function StockPage() {
         <RowActions>
           <RowAction onClick={() => openEdit(r)} icon={<SlidersHorizontal className="h-4 w-4" />} label="Set quantity (stock take)" />
           {!laptop && <RowAction onClick={() => openPrice(r)} icon={<Tag className="h-4 w-4" />} label="Set branch price" />}
-          {r.quantity > 0 && (branches?.length ?? 0) > 1 && (
+          {!branchLaptop && r.quantity > 0 && (branches?.length ?? 0) > 1 && (
             <RowAction onClick={() => openXfer(r)} icon={<ArrowLeftRight className="h-4 w-4" />} label="Transfer to another branch" />
           )}
         </RowActions>

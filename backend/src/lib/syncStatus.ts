@@ -61,7 +61,7 @@ async function readStatus(db: Db) {
 
 /** What the Sync now button shows. */
 export async function syncStatus(db: Db) {
-  const [pressed, status, pending, refused, loaded, left] = await Promise.all([
+  const [pressed, status, pending, refused, loaded, left, from] = await Promise.all([
     pressCount(db),
     readStatus(db),
     // Sales, stock and documents. The activity log travels too, but a sign-in is not work waiting.
@@ -70,12 +70,18 @@ export async function syncStatus(db: Db) {
     db.outbox.findFirst({ where: { syncedAt: null, attempts: { gt: 0 } }, orderBy: { id: 'asc' }, select: { entity: true, lastError: true } }),
     db.syncState.findUnique({ where: { entity: 'history:loaded' } }),
     db.syncState.findUnique({ where: { entity: 'history:left-out' } }),
+    db.syncState.findUnique({ where: { entity: 'history:from' } }),
   ]);
   return {
     laptop: true as const,
-    /** What its lists hold: only its own records, or every branch's (head office), once loaded. */
-    holds: !isHeadOfficeToken() ? ('own' as const) : loaded ? ('all' as const) : ('loading' as const),
-    /** When every branch's records were last brought up to date, and how many could not be stored here. */
+    /**
+     * What its lists hold. Head office: every branch's records, once loaded. A branch laptop: its
+     * own records, and once loaded (`branch`) its branch's website sales and expenses too.
+     */
+    holds: isHeadOfficeToken() ? (loaded ? ('all' as const) : ('loading' as const)) : loaded ? ('branch' as const) : ('own' as const),
+    /** `branch` only: website records from before this are not here. */
+    recordsFrom: from?.cursor ?? null,
+    /** When records made elsewhere were last brought up to date, and how many could not be stored here. */
     recordsAt: loaded?.lastPulledAt ?? null,
     leftOut: Object.values(JSON.parse(left?.cursor || '{}') as Record<string, { uuids: string[] }>).reduce((n, l) => n + l.uuids.length, 0),
     lastSuccessAt: status.lastSuccessAt,

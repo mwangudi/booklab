@@ -1,6 +1,6 @@
 # Booklab how-to guide
 
-**Version 1.1, 20 December 2026**
+**Version 1.2, 20 December 2026**
 
 Step-by-step instructions for each job. Find the job in the list, then follow its number. The numbers in orange circles on the pictures match **(1)**, **(2)** and so on in the steps. Names and figures in the pictures are made up.
 
@@ -139,7 +139,7 @@ Who can: admin and managers. Cashiers with the **Receive supplier deliveries** r
 
 The stock goes up at once, and the total is added to what you owe the supplier. **It cannot be edited after posting**, so check first. To finish later, press **Create draft**: nothing reaches stock until you open it and press **Post to stock**.
 
-**New supplier:** open **Suppliers → New supplier** **on the website**, then press **Sync now** on the laptop. Do not add a supplier on a branch laptop: the website does not receive them and will refuse their deliveries.
+**New supplier:** open **Suppliers → New supplier** **on the website**, then press **Sync now** on the laptop. Suppliers cannot be added on a laptop.
 
 ## 11. Add stock quickly
 
@@ -156,7 +156,7 @@ Who can: everyone, for their own branch. The admin chooses the branch.
 
 Who can: the admin, from any branch. Managers, from their own branch.
 
-**Do transfers on the website or on the Admin laptop, not on a branch laptop.** A branch laptop cannot add stock to another branch.
+**Do transfers on the website or on the Admin laptop.** A branch laptop does not show the button. It gets the new quantity at its next sync.
 
 1. Open **Catalogue & Stock → Stock levels**.
 2. Choose the branch **sending** the goods **(1)**. The button does not show while **All branches** is chosen.
@@ -461,9 +461,11 @@ The laptop syncs by itself every minute when it has internet. To do it at once:
 
 | Goes to the website | Comes to the laptop |
 |---|---|
-| Sales, stock changes, invoices, quotations, goods received, payments, expenses, customers | Products, prices, stock figures, people and their rights, customers, suppliers |
+| Sales, stock changes, invoices, quotations, goods received, payments, expenses, customers | Products, prices, stock figures, people and their rights, customers, suppliers, this branch's website sales and expenses |
 
-A branch laptop's **Sales** page lists only sales made on that laptop. Sales made on the website still reduce its stock figures. The **Admin laptop** shows every branch's sales.
+A branch laptop also shows its own branch's sales and expenses made on the website. They are marked **Web**, for example Web #59, and can be changed only on the website. Other branches' sales are not shown. The **Admin laptop** shows every branch's records.
+
+Nothing is deleted after syncing: sales made on the laptop stay on it permanently, and the website keeps its own copy. Website sales go back 90 days from when the laptop first received them.
 
 | Message | What to do |
 |---|---|
@@ -501,7 +503,7 @@ Never reset or wipe a laptop that shows items waiting: those sales exist only on
 | What you see | Likely reason | What to do |
 |---|---|---|
 | A button or page is missing | Your account does not have the right | Ask the admin: number 28 |
-| The transfer button is missing | **All branches** is chosen, the product has no stock, or you are a cashier | Choose the sending branch: number 12 |
+| The transfer button is missing | **All branches** is chosen, the product has no stock, you are a cashier, or you are on a branch laptop | Use the website and choose the sending branch: number 12 |
 | A new price does not show on a laptop | It has not synced, or the branch has its own price | Press **Sync now**, then see number 25 |
 | A new feature is missing on one computer | It still has the old version open | Press **Update now** or refresh the page |
 | Stock is too high after a delivery | It was entered twice, for example under numbers 10 and 11 | Look at the stock history (16), then correct it (13) |

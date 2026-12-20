@@ -5,7 +5,7 @@ import { requireCapability } from '../middleware/permissions.js';
 import type { GoodsReceiptStatus } from '../lib/enums.js';
 import { auditRequest, diff } from '../lib/audit.js';
 import { refuseCopy } from '../lib/copies.js';
-import { onLaptop } from '../lib/mainSite.js';
+import { onLaptop, suppliersOnMainSite } from '../lib/mainSite.js';
 import { SYNC_ROLE, recordMovement, queueGoodsReceipt, queueSupplierPayment } from '../lib/outbox.js';
 import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries, seriesStem } from '../lib/docNumber.js';
 import { mergedProductProblem } from '../lib/mergedProducts.js';
@@ -72,7 +72,7 @@ export async function goodsReceiptRoutes(app: FastifyInstance) {
     });
   });
 
-  app.post('/suppliers', { preHandler: requireCapability('goods.receive') }, async (req, reply) => {
+  app.post('/suppliers', { preHandler: [requireCapability('goods.receive'), suppliersOnMainSite] }, async (req, reply) => {
     const body = supplierSchema.parse(req.body);
     const created = await app.prisma.supplier.create({
       data: {
@@ -86,7 +86,7 @@ export async function goodsReceiptRoutes(app: FastifyInstance) {
     return reply.code(201).send(created);
   });
 
-  app.patch('/suppliers/:id', { preHandler: requireRole('ADMIN', 'MANAGER') }, async (req, reply) => {
+  app.patch('/suppliers/:id', { preHandler: [requireRole('ADMIN', 'MANAGER'), suppliersOnMainSite] }, async (req, reply) => {
     const id = await idFromParam((req.params as { id: string }).id, (ref) => app.prisma.supplier.findUnique({ where: { ref }, select: { id: true } }));
     if (id == null) return reply.code(404).send({ error: 'Supplier not found' });
     const body = supplierSchema.partial().parse(req.body);
@@ -109,7 +109,7 @@ export async function goodsReceiptRoutes(app: FastifyInstance) {
     return updated;
   });
 
-  app.delete('/suppliers/:id', { preHandler: requireRole('ADMIN', 'MANAGER') }, async (req, reply) => {
+  app.delete('/suppliers/:id', { preHandler: [requireRole('ADMIN', 'MANAGER'), suppliersOnMainSite] }, async (req, reply) => {
     const id = await idFromParam((req.params as { id: string }).id, (ref) => app.prisma.supplier.findUnique({ where: { ref }, select: { id: true } }));
     if (id == null) return reply.code(404).send({ error: 'Supplier not found' });
     const s = await app.prisma.supplier.findUnique({ where: { id } });
@@ -120,7 +120,7 @@ export async function goodsReceiptRoutes(app: FastifyInstance) {
     return archived;
   });
 
-  app.post('/suppliers/:id/restore', { preHandler: requireRole('ADMIN', 'MANAGER') }, async (req, reply) => {
+  app.post('/suppliers/:id/restore', { preHandler: [requireRole('ADMIN', 'MANAGER'), suppliersOnMainSite] }, async (req, reply) => {
     const id = await idFromParam((req.params as { id: string }).id, (ref) => app.prisma.supplier.findUnique({ where: { ref }, select: { id: true } }));
     if (id == null) return reply.code(404).send({ error: 'Supplier not found' });
     const s = await app.prisma.supplier.findUnique({ where: { id } });

@@ -1,12 +1,15 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 
 /**
- * The main system's side of history for the head-office laptop: sales, stock movements, documents,
- * payments and expenses changed since the laptop last asked, oldest change first. Related records
- * travel as uuids. The laptop's side is sync-runner/history.ts.
+ * The main system's side of history for laptops: records changed since the laptop last asked,
+ * oldest change first. The head-office laptop gets every type for every branch; a branch laptop
+ * gets BRANCH_HISTORY, for its own branch only. Related records travel as uuids. The laptop's
+ * side is sync-runner/history.ts.
  */
 export const HISTORY = ['sale', 'stockMovement', 'quotation', 'invoice', 'goodsReceipt', 'customerPayment', 'supplierPayment', 'expense'] as const;
 export type HistoryEntity = (typeof HISTORY)[number];
+/** Sales, and the expenses its daily cash-up takes off them. */
+export const BRANCH_HISTORY = ['sale', 'expense'] as const satisfies readonly HistoryEntity[];
 
 /** The last row received: when it changed, and its id for rows changed in the same millisecond. */
 export interface HistoryCursor {
@@ -32,11 +35,24 @@ function flat(row: Row, refs: Record<string, { uuid: string } | null | undefined
   return out;
 }
 
-export async function historyPage(db: PrismaClient, entity: HistoryEntity, after: HistoryCursor | null) {
-  const where = after ? { OR: [{ updatedAt: { gt: after.at } }, { updatedAt: after.at, id: { gt: after.id } }] } : {};
+export async function historyPage(db: PrismaClient, entity: HistoryEntity, after: HistoryCursor | null, branchId: number | null) {
+  const changed = after ? { OR: [{ updatedAt: { gt: after.at } }, { updatedAt: after.at, id: { gt: after.id } }] } : {};
+  const where = branchId == null ? changed : { AND: [{ branchId }, changed] };
   const page = { where, orderBy: [{ updatedAt: 'asc' }, { id: 'asc' }] as Prisma.SaleOrderByWithRelationInput[], take: PAGE + 1 };
   const rows = await read(db, entity, page);
+  if (entity === 'sale' && branchId != null) await markOnAccount(db, rows);
   return { rows: rows.slice(0, PAGE), more: rows.length > PAGE };
+}
+
+/**
+ * A delivered invoice is kept as a cash sale, and reports tell it from drawer cash by its invoice.
+ * A branch laptop is not sent the website's invoices, so the sale itself has to say.
+ */
+async function markOnAccount(db: PrismaClient, sales: Row[]) {
+  if (sales.length === 0) return;
+  const billed = await db.invoice.findMany({ where: { saleId: { in: sales.map((s) => s.id as number) } }, select: { saleId: true } });
+  const ids = new Set(billed.map((i) => i.saleId));
+  for (const s of sales) if (ids.has(s.id as number)) s.onAccount = true;
 }
 
 async function read(db: PrismaClient, entity: HistoryEntity, page: { where: object; orderBy: object[]; take: number }): Promise<Row[]> {

@@ -1,6 +1,6 @@
 # Booklab staff guide
 
-**Version 1.1, 20 December 2026**
+**Version 1.2, 20 December 2026**
 
 How to use Booklab day to day. Sign in at **www.booklabbookshop.co.ke/login** with your own username and password.
 
@@ -67,8 +67,10 @@ Cashiers cannot go below the set price on invoices and quotations either, unless
 
 - The laptop syncs by itself every minute when it has internet. **Sync now**, at the top, does it at once, and shows when it last synced and what is waiting.
 - **Products and prices are changed on the website only.** The laptop receives them at its next sync.
+- **Suppliers are added on the website only**, and stock is transferred between branches there, or on the Admin laptop.
 - Sales, stock takes, goods received, invoices, payments and customers entered on the laptop go to the website.
-- The **Admin laptop** shows every branch's records as of its last sync. Those made elsewhere can be viewed there but changed only on the website. Website sales show as "Web #59".
+- A branch laptop also shows its own branch's sales and expenses made on the website. The **Admin laptop** shows every branch's records.
+- Records made elsewhere can be viewed on a laptop but changed only on the website. Website sales show as "Web #59".
 - Leave the laptop on and connected overnight at least once a week, so it can update itself.
 
 ## For the admin
@@ -95,6 +97,7 @@ It works from the next time that person opens or refreshes the app with internet
 
 | Version | Date | Changes |
 |---|---|---|
+| 1.2 | 20 Dec 2026 | Branch laptops show their branch's website sales. Transfers and new suppliers: on the website, not on a branch laptop |
 | 1.1 | 20 Dec 2026 | The same item joins its line on invoices and quotations, also by the bundle or dozen. Save button under the items too |
 | 1.0 | 17 Dec 2026 | Discount as % or KES. Selling below the set price, for the admin and anyone they choose. Admin laptop shows every branch's records |
 | Before 1.0 | 16 Dec 2026 | **Sync now** button. Customers added on a laptop reach the website. Products and prices changed on the website only. Faster stock pages |

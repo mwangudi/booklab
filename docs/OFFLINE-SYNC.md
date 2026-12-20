@@ -37,7 +37,8 @@ Branch desktop (offline)                     Cloud (master)
 | AuditLog | branch → cloud | append-only, idempotent by uuid |
 | Customer | both | added on a laptop: `customer`, once by uuid; edited there: `customerEdit`, changed fields with their old values, and a field the cloud has since changed keeps the cloud's (`src/lib/customerSync.ts`). Comes down by pull |
 | Book, Branch, User, Supplier | cloud → branch | `GET /api/sync/pull?since=`, upsert by uuid |
-| Sale, StockMovement, Invoice, Quotation, GoodsReceipt, payments, Expense | cloud → **head-office laptop only** | `GET /api/sync/history`, view-only copies; see [Head-office laptop](#head-office-laptop) |
+| Sale, StockMovement, Invoice, Quotation, GoodsReceipt, payments, Expense | cloud → **head-office laptop** | `GET /api/sync/history`, view-only copies; see [Head-office laptop](#head-office-laptop) |
+| Sale, Expense | cloud → **branch laptop** | the same feed, **that branch's only**; see [Branch laptops' history](#branch-laptops-history) |
 | Stock on-hand | cloud → branch (snapshot) | full snapshot of **that branch only** (every branch for a head-office laptop); see below |
 
 ### Why documents are upserted, not append-only
@@ -158,6 +159,21 @@ After each complete pull it also fetches history (`src/lib/historyFeed.ts` on th
 - A row that names something not here yet is left out, listed in `SyncState` `history:left-out`,
   asked for again the next round and then every ten minutes, and counted in the notice on each page.
 - It waits while the laptop has anything unsent, and it never touches stock on hand.
+
+## Branch laptops' history
+Since version 1.2 a branch laptop uses the same feed, limited by its token (`BRANCH_HISTORY`):
+- Only `sale` and `expense`, only its own branch's. Any other type it asks for is ignored.
+- First load: the last 90 days (`SyncState` `history:from`); then every change. A sale or expense
+  made before that date is not copied, even if it is changed later. A
+  cloud that does not offer it yet answers 403, and the laptop carries on without.
+- The cloud keeps a delivered invoice as a CASH sale, and reports tell it apart by its invoice. The
+  laptop has no website invoices, so such a sale arrives with `onAccount` and the copy is stored with
+  `paymentMethod` `INVOICE`. A sale made on the laptop keeps its own method.
+- Invoices, payments, goods receipts and stock history are still only the laptop's own.
+
+Two things are refused on a laptop because the cloud would refuse the result, leave it in the outbox
+and so hold back stock figures (`src/lib/mainSite.ts`): transfers on a branch laptop, since its token
+may not write another branch's half; and suppliers on any laptop, since they only come down.
 
 ## Revoking a branch
 A branch token lasts ten years, so possession alone is not enough. Each one is
