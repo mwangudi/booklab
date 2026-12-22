@@ -18,6 +18,7 @@ import PosPage from './pages/PosPage';
 import SalesPage from './pages/SalesPage';
 import ProductsPage from './pages/ProductsPage';
 import ProductUpsertPage from './pages/ProductUpsertPage';
+import ProductBySkuPage from './pages/ProductBySkuPage';
 import UnitsPage from './pages/UnitsPage';
 import StockPage from './pages/StockPage';
 import StockIntakePage from './pages/StockIntakePage';
@@ -96,6 +97,8 @@ export const router = createBrowserRouter([
 
           { path: 'products', element: <ProductsPage /> },
           { path: 'products/new', element: <CapabilityOnly any={['product.create']}><ProductUpsertPage /></CapabilityOnly> },
+          // From a laptop's "Edit on website": its product ids are not the website's, so it names the code.
+          { path: 'products/sku/:sku/edit', element: <CapabilityOnly any={['product.create']}><ProductBySkuPage /></CapabilityOnly> },
           { path: 'products/:id/edit', element: <CapabilityOnly any={['product.create']}><ProductUpsertPage /></CapabilityOnly> },
 
           { path: 'settings/units', element: <CapabilityOnly any={['product.create']}><UnitsPage /></CapabilityOnly> },

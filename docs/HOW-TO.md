@@ -1,6 +1,6 @@
 # Booklab how-to guide
 
-**Version 1.2, 20 December 2026**
+**Version 1.3, 22 December 2026**
 
 Step-by-step instructions for each job. Find the job in the list, then follow its number. The numbers in orange circles on the pictures match **(1)**, **(2)** and so on in the steps. Names and figures in the pictures are made up.
 
@@ -296,7 +296,7 @@ Do this on the website; requests do not come to the laptops.
 
 # Products
 
-**Products and prices are changed on the website only.** Branch laptops receive them at their next sync.
+**Products and prices are changed on the website only.** On a laptop, the same buttons say **on website**: **New product on website**, **Edit in grid on website**, and the pencil on each row. They open the website in a new tab; sign in there if asked. Laptops receive the change at their next sync.
 
 ## 24. Add a product
 

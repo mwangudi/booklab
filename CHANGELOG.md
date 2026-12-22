@@ -3,6 +3,14 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-22 (version 1.3) — "On website" buttons for products on laptops
+
+- On a laptop, Products has **New product on website**, **Edit in grid on website** and a pencil on
+  each row, **Edit on website**. Each opens the same page on www.booklabbookshop.co.ke in a new tab,
+  so the change reaches every branch. Before, the laptop only said to use the website.
+- The website finds the product from its code, because a laptop numbers products differently.
+- The laptop's own grid, for counted quantities, is now called **Quantities in grid**.
+
 ## 2026-12-20 (version 1.2) — Branch laptops show their branch's website sales
 
 - A branch laptop now receives its own branch's sales and expenses recorded on the website, at each

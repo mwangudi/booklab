@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Archive, ArchiveRestore, BookOpen, CheckCircle2, Copy, Download, FileUp, GitMerge, Grid3x3, Pencil, Plus, Upload } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Archive, ArchiveRestore, BookOpen, CheckCircle2, Copy, Download, ExternalLink, FileUp, GitMerge, Grid3x3, Pencil, Plus, Upload } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { useApi } from '../lib/useApi';
 import { useAuth } from '../lib/auth';
-import { LAPTOP_PRODUCTS, useLaptop } from '../lib/laptop';
+import { LAPTOP_ON_WEBSITE, LAPTOP_PRODUCTS, onWebsite, productOnWebsite, useLaptop } from '../lib/laptop';
 import { useCan } from '../lib/permissions';
 import { fmt, money, num, pct } from '../lib/format';
 import { PRODUCT_CATEGORIES } from '../lib/categories';
@@ -35,9 +35,17 @@ export default function ProductsPage() {
   // A branch laptop's products come from the main website; only quantities are edited there.
   const laptop = useLaptop();
   const canEditProducts = can('product.create') && !laptop;
+  // On a laptop the same buttons open the website, where the change reaches every branch.
+  const editOnWebsite = can('product.create') && laptop;
   // Spreadsheet editing of prices and stock: admins, and anyone they grant it to.
   const mayGridEdit = can('product.gridEdit');
-  const [gridMode, setGridMode] = useState(false);
+  // A laptop's "Edit in grid on website" opens this page with ?grid=1.
+  const [params, setParams] = useSearchParams();
+  const [gridMode, setGridMode] = useState(() => params.get('grid') === '1' && !laptop && mayGridEdit);
+  // Taken once: leaving the grid and reloading shows the list.
+  useEffect(() => {
+    if (params.has('grid')) setParams((p) => { p.delete('grid'); return p; }, { replace: true });
+  }, [params, setParams]);
   const [gridDirty, setGridDirty] = useState(0);
   const [showArchived, setShowArchived] = useState(false);
   // Merging duplicates: admins, and anyone they grant it to.
@@ -311,7 +319,7 @@ export default function ProductsPage() {
     });
   }
 
-  if (canEditProducts || canMerge) {
+  if (canEditProducts || canMerge || editOnWebsite) {
     columns.push({
       key: 'actions',
       header: '',
@@ -324,6 +332,7 @@ export default function ProductsPage() {
           ) : (
             <>
               {canEditProducts && <RowAction to={`/products/${b.id}/edit`} icon={<Pencil className="h-4 w-4" />} label="Edit product" />}
+              {editOnWebsite && <RowAction href={productOnWebsite(b.sku)} icon={<Pencil className="h-4 w-4" />} label="Edit on website (opens a new tab)" />}
               {canMerge && (
                 <RowAction
                   onClick={() => {
@@ -382,8 +391,15 @@ export default function ProductsPage() {
             )}
             {canGridEdit && !showArchived && !gridMode && (
               <Button variant="outline" onClick={() => setGridMode(true)}>
-                <Grid3x3 className="h-4 w-4" /> Edit in grid
+                <Grid3x3 className="h-4 w-4" /> {laptop ? 'Quantities in grid' : 'Edit in grid'}
               </Button>
+            )}
+            {laptop && mayGridEdit && !showArchived && !gridMode && (
+              <a href={onWebsite('/products?grid=1')} target="_blank" rel="noopener">
+                <Button variant="outline">
+                  <ExternalLink className="h-4 w-4" /> Edit in grid on website
+                </Button>
+              </a>
             )}
             {canManage && !gridMode && (
               <>
@@ -408,7 +424,7 @@ export default function ProductsPage() {
         <KpiCard label="Avg. retail price" value={summary ? money(summary.avgRetail) : '…'} tone="green" />
       </div>
 
-      {laptop && !gridMode && <Alert tone="blue">{LAPTOP_PRODUCTS}</Alert>}
+      {laptop && !gridMode && <Alert tone="blue">{LAPTOP_PRODUCTS}{(editOnWebsite || mayGridEdit) && ` ${LAPTOP_ON_WEBSITE}`}</Alert>}
       {(pageError || allError) && <Alert tone="red">{pageError || allError}</Alert>}
       {mergeNotice && (
         <Alert tone="green">
@@ -486,13 +502,19 @@ export default function ProductsPage() {
               />
             }
             actionSlot={
-              canEditProducts && (
+              canEditProducts ? (
                 <Link to="/products/new">
                   <Button>
                     <Plus className="h-4 w-4" /> New product
                   </Button>
                 </Link>
-              )
+              ) : editOnWebsite ? (
+                <a href={onWebsite('/products/new')} target="_blank" rel="noopener">
+                  <Button>
+                    <ExternalLink className="h-4 w-4" /> New product on website
+                  </Button>
+                </a>
+              ) : null
             }
           />
           </div>

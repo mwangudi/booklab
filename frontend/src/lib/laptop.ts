@@ -36,9 +36,21 @@ const subscribe = (f: () => void) => {
 
 /** Shown wherever a laptop leaves out editing products or prices. */
 export const LAPTOP_PRODUCTS =
-  'Products and prices are changed on the main website, www.booklabbookshop.co.ke. The change then reaches this laptop by itself.';
+  'Products and prices are changed on the main website, www.booklabbookshop.co.ke. The change then reaches this laptop by itself at its next sync.';
+
+/** Beside the "on website" buttons, for those who have them. */
+export const LAPTOP_ON_WEBSITE =
+  'The buttons marked "on website" open it in a new tab; sign in there if asked. Close that tab (Ctrl+W) to come back here.';
 
 export const LAPTOP_SUPPLIERS = 'Suppliers are added and changed on the main website, www.booklabbookshop.co.ke. Then press Sync now here.';
+
+/**
+ * The same page on the main website, where products and prices are changed. A product is found
+ * there by its code: its id on a laptop is not the website's.
+ */
+export const MAIN_SITE = 'https://www.booklabbookshop.co.ke';
+export const onWebsite = (path: string) => `${MAIN_SITE}${path}`;
+export const productOnWebsite = (sku: string) => onWebsite(`/products/sku/${encodeURIComponent(sku)}/edit`);
 
 export const LAPTOP_UNITS = 'Units are changed on the main website, www.booklabbookshop.co.ke. The change then reaches this laptop by itself.';
 

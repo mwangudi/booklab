@@ -1,6 +1,6 @@
 # Booklab documentation
 
-**Current version: 1.2 (20 December 2026).**
+**Current version: 1.3 (22 December 2026).**
 
 ## Which document to read
 
@@ -20,6 +20,7 @@
 
 | Version | Date | What it covers |
 |---|---|---|
+| 1.3 | 22 December 2026 | On a laptop, product buttons marked "on website" open the same page on the website |
 | 1.2 | 20 December 2026 | Branch laptops show their branch's website sales and expenses. Transfers and suppliers are done on the website, not on a branch laptop |
 | 1.1 | 20 December 2026 | The same item joins its line on invoices and quotations, also when sold by the pack. Save button under the items |
 | 1.0 | 17 December 2026 | First numbered version: everything released up to this date |

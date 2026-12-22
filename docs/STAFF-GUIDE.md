@@ -1,6 +1,6 @@
 # Booklab staff guide
 
-**Version 1.2, 20 December 2026**
+**Version 1.3, 22 December 2026**
 
 How to use Booklab day to day. Sign in at **www.booklabbookshop.co.ke/login** with your own username and password.
 
@@ -66,7 +66,7 @@ Cashiers cannot go below the set price on invoices and quotations either, unless
 ## Branch laptops
 
 - The laptop syncs by itself every minute when it has internet. **Sync now**, at the top, does it at once, and shows when it last synced and what is waiting.
-- **Products and prices are changed on the website only.** The laptop receives them at its next sync.
+- **Products and prices are changed on the website only.** On a laptop, the buttons marked **on website** open the right page there. The laptop receives the change at its next sync.
 - **Suppliers are added on the website only**, and stock is transferred between branches there, or on the Admin laptop.
 - Sales, stock takes, goods received, invoices, payments and customers entered on the laptop go to the website.
 - A branch laptop also shows its own branch's sales and expenses made on the website. The **Admin laptop** shows every branch's records.
@@ -97,6 +97,7 @@ It works from the next time that person opens or refreshes the app with internet
 
 | Version | Date | Changes |
 |---|---|---|
+| 1.3 | 22 Dec 2026 | Product buttons on a laptop open the website: New product, Edit, Edit in grid |
 | 1.2 | 20 Dec 2026 | Branch laptops show their branch's website sales. Transfers and new suppliers: on the website, not on a branch laptop |
 | 1.1 | 20 Dec 2026 | The same item joins its line on invoices and quotations, also by the bundle or dozen. Save button under the items too |
 | 1.0 | 17 Dec 2026 | Discount as % or KES. Selling below the set price, for the admin and anyone they choose. Admin laptop shows every branch's records |

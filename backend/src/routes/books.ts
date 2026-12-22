@@ -182,6 +182,15 @@ export async function bookRoutes(app: FastifyInstance) {
     return skuSeries(rows);
   });
 
+  // A product on sale, by its exact code: a laptop's "Edit on website" names the code, because
+  // its product ids are not the website's.
+  app.get('/by-sku/:sku', async (req, reply) => {
+    const sku = String((req.params as { sku: string }).sku).trim();
+    const book = sku ? await app.prisma.book.findFirst({ where: { sku, deletedAt: null }, select: { id: true } }) : null;
+    if (!book) return reply.code(404).send({ error: `No product with the code ${sku} is on sale on the website. It may have been archived or merged into another.` });
+    return book;
+  });
+
   // One product, for its edit form, which used to download the whole catalogue to find it.
   app.get('/:id', async (req, reply) => {
     const id = Number((req.params as { id: string }).id);

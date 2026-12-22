@@ -10,6 +10,7 @@ export const RowAction = ({
   icon,
   label,
   to,
+  href,
   onClick,
   tone = 'default',
   disabled = false,
@@ -17,6 +18,8 @@ export const RowAction = ({
   icon: ReactNode;
   label: string;
   to?: string;
+  /** Another site, opened in a new tab. */
+  href?: string;
   onClick?: () => void;
   tone?: 'default' | 'danger';
   disabled?: boolean;
@@ -26,6 +29,13 @@ export const RowAction = ({
     tone === 'danger' ? 'text-[#9b2626] hover:bg-[#9b2626]/10' : 'text-primary hover:bg-primary/10',
     disabled && 'opacity-40 pointer-events-none',
   );
+  if (href) {
+    return (
+      <a href={href} target="_blank" rel="noopener" title={label} aria-label={label} className={cls}>
+        {icon}
+      </a>
+    );
+  }
   if (to) {
     return (
       <Link to={to} title={label} aria-label={label} className={cls}>
