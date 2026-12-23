@@ -11,6 +11,13 @@ export interface PromoSlide {
   v: number;
 }
 
+/**
+ * Until this day the sign-in screen shows only the holiday cards in public/promo/season/
+ * (11 January 2027, local midnight). Move it, or set it in the past, to change that.
+ */
+export const SEASON_UNTIL = new Date(2027, 0, 11);
+export const inSeason = () => Date.now() < SEASON_UNTIL.getTime();
+
 /** Shown when no slides have been set up yet, or the server can't be reached. */
 export const FALLBACK_SLIDE: PromoSlide = {
   id: 0,
@@ -22,5 +29,5 @@ export const FALLBACK_SLIDE: PromoSlide = {
 };
 
 export function slideImageUrl(slide: PromoSlide): string {
-  return slide.id === 0 ? '/promo/madaraka-day.jpeg' : `/api/promo/${slide.id}/image?v=${slide.v}`;
+  return slide.id === 0 ? '/promo/booklab.jpeg' : `/api/promo/${slide.id}/image?v=${slide.v}`;
 }

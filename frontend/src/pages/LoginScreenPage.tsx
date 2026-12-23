@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Eye, EyeOff, Image as ImageIcon, Trash2, Upload } from 'lucide-react';
 import { api, ApiError } from '../lib/api';
 import { downscaleImage, dataUrlBytes } from '../lib/imageResize';
-import { slideImageUrl, type PromoSlide } from '../lib/promo';
+import { inSeason, slideImageUrl, type PromoSlide } from '../lib/promo';
 import { Alert, Button, Card, EmptyState, FormField, Input, Loading, PageHeader, Textarea } from '../components/ui';
 
 const kb = (bytes: number) => `${Math.round(bytes / 1024)} KB`;
@@ -111,6 +111,12 @@ export default function LoginScreenPage() {
         subtitle="The pictures that rotate beside the sign-in form."
       />
 
+      {inSeason() && (
+        <Alert tone="amber">
+          Until 10 January 2027 the sign-in screen shows only the Christmas and New Year cards. Pictures added here
+          show from 11 January.
+        </Alert>
+      )}
       {error && <Alert tone="red">{error}</Alert>}
       {notice && <Alert tone="green">{notice}</Alert>}
 

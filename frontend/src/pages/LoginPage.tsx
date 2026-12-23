@@ -4,7 +4,7 @@ import { ArrowLeft, Eye, EyeOff, Loader2, Lock, LogIn, User } from 'lucide-react
 import { api, ApiError } from '../lib/api';
 import { setAuthUser, useAuth } from '../lib/auth';
 import { cn } from '../lib/utils';
-import { FALLBACK_SLIDE, slideImageUrl, type PromoSlide } from '../lib/promo';
+import { FALLBACK_SLIDE, inSeason, slideImageUrl, type PromoSlide } from '../lib/promo';
 import type { LoginResponse } from '../types';
 import { IDLE_FLAG_KEY } from '../lib/idleLogout';
 
@@ -45,6 +45,25 @@ const SHOWCASE: Slide[] = [
     subtitle: 'Desktops, printers and accessories for schools and offices.',
     photo: false,
   },
+];
+
+/**
+ * Holiday cards. Until SEASON_UNTIL (lib/promo.ts) they are the only pictures on the sign-in
+ * screen; from that day the admin's slides and the brochure photos come back by themselves.
+ */
+const card = (key: string, alt: string): Slide => ({
+  key: `season-${key}`,
+  src: `/promo/season/${key}.jpeg`,
+  alt,
+  title: null,
+  subtitle: null,
+  photo: true,
+});
+const SEASON: Slide[] = [
+  card('1-christmas', "Season's greetings: Merry Christmas and a Happy New Year 2027 from Booklab Bookshop"),
+  card('2-book-tree', 'Merry Christmas from Booklab Bookshop, with a Christmas tree made of books'),
+  card('3-new-year', 'Happy New Year 2027 from Booklab Bookshop: new year, new chapters'),
+  card('4-back-to-school', 'Back to school 2027: textbooks, exercise books, stationery, lab equipment and computers at Booklab'),
 ];
 
 const fromPromo = (p: PromoSlide): Slide => ({
@@ -197,9 +216,13 @@ export default function LoginPage() {
     };
   }, []);
 
-  // The admin's slides (Administration → Login screen) lead; the built-in poster
-  // stands in until there are any. The brochure photos always follow.
-  const slides: Slide[] = [...(promo.length ? promo : [FALLBACK_SLIDE]).map(fromPromo), ...SHOWCASE];
+  // In the holiday season, only the holiday cards. Otherwise the admin's slides
+  // (Administration → Login screen) lead; the built-in poster stands in until there
+  // are any. The brochure photos always follow.
+  const slides: Slide[] =
+    inSeason()
+      ? SEASON
+      : [...(promo.length ? promo : [FALLBACK_SLIDE]).map(fromPromo), ...SHOWCASE];
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -3,6 +3,14 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-23 — Holiday cards on the sign-in screen
+
+- Until 10 January 2027 the staff sign-in screen shows only four holiday cards in turn: Christmas,
+  a Christmas tree of books, Happy New Year 2027, and Back to school 2027. From 11 January it goes
+  back by itself to the admin's pictures (Administration → Login screen) and the brochure photos.
+- The Madaraka Day poster is gone. When the admin has added no pictures, a plain Booklab poster
+  shows instead.
+
 ## 2026-12-22 (version 1.3) — "On website" buttons for products on laptops
 
 - On a laptop, Products has **New product on website**, **Edit in grid on website** and a pencil on
