@@ -17,6 +17,13 @@ interface Slide {
   subtitle: string | null;
   /** A full photo or poster rather than a cut-out product picture. */
   photo: boolean;
+  /**
+   * Fills the whole panel, edge to edge (cropped, not shrunk). Only for pictures drawn for it:
+   * wide (6:5), with the words kept well inside the edges so a crop trims background only.
+   */
+  fill?: boolean;
+  /** For a fill picture: the colours at its sides, top and bottom band, painted around it when shown whole. */
+  edge?: { side: string; top: string; band: string };
 }
 
 /** The website's brochure photos — always in the rotation, after any slides set up by the admin. */
@@ -51,19 +58,21 @@ const SHOWCASE: Slide[] = [
  * Holiday cards. Until SEASON_UNTIL (lib/promo.ts) they are the only pictures on the sign-in
  * screen; from that day the admin's slides and the brochure photos come back by themselves.
  */
-const card = (key: string, alt: string): Slide => ({
+const card = (key: string, alt: string, side: string, top: string, band: string): Slide => ({
   key: `season-${key}`,
-  src: `/promo/season/${key}.jpeg`,
+  src: `/promo/season/${key}-wide.jpeg`,
   alt,
   title: null,
   subtitle: null,
   photo: true,
+  fill: true,
+  edge: { side, top, band },
 });
 const SEASON: Slide[] = [
-  card('1-christmas', "Season's greetings: Merry Christmas and a Happy New Year 2027 from Booklab Bookshop"),
-  card('2-book-tree', 'Merry Christmas from Booklab Bookshop, with a Christmas tree made of books'),
-  card('3-new-year', 'Happy New Year 2027 from Booklab Bookshop: new year, new chapters'),
-  card('4-back-to-school', 'Back to school 2027: textbooks, exercise books, stationery, lab equipment and computers at Booklab'),
+  card('1-christmas', "Season's greetings: Merry Christmas and a Happy New Year 2027 from Booklab Bookshop", '#0a2c21', '#0c3326', '#f0821f'),
+  card('2-book-tree', 'Merry Christmas from Booklab Bookshop, with a Christmas tree made of books', '#fbf2e2', '#f7ead4', '#f0821f'),
+  card('3-new-year', 'Happy New Year 2027 from Booklab Bookshop: new year, new chapters', '#0d1839', '#0e1a3c', '#f0821f'),
+  card('4-back-to-school', 'Back to school 2027: textbooks, exercise books, stationery, lab equipment and computers at Booklab', '#e67313', '#ef8220', '#5a1f06'),
 ];
 
 const fromPromo = (p: PromoSlide): Slide => ({
@@ -77,12 +86,46 @@ const fromPromo = (p: PromoSlide): Slide => ({
 
 const INTERVAL_MS = 6000;
 
-/** Quiet carousel: each picture shown whole (never cropped), in turn, on the plain panel. */
+/**
+ * The holiday cards are 6:5 with their words inside x 10–92% and y 9–90%, so filling the panel
+ * (object-cover) only trims background while the panel's width/height stays in this range.
+ * Outside it they are shown whole, with their own edge colours painted around them.
+ */
+const FILL_MIN = 1.0;
+const FILL_MAX = 1.38;
+/** Where a card's bottom band starts, as a share of its height (905 of 1250 px). */
+const BAND_AT = 72.4;
+
+/** Quiet carousel: each picture in turn; ordinary pictures whole on the plain panel, holiday cards filling it. */
 function Showcase({ slides }: { slides: Slide[] }) {
   const [i, setI] = useState(0);
   const [paused, setPaused] = useState(false);
   const touchX = useRef<number | null>(null);
   const n = slides.length;
+  // Holiday cards fill the panel edge to edge; the dots then sit over the bottom of the picture.
+  const full = slides.every((sl) => sl.fill);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [ratio, setRatio] = useState(1.2);
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!full || !el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(([e]) => {
+      const { width, height } = e.contentRect;
+      if (width > 0 && height > 0) setRatio(width / height);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [full]);
+  // 'cover' fills edge to edge; 'wide' and 'tall' show the card whole with its colours around it.
+  const fit = ratio > FILL_MAX ? 'wide' : ratio < FILL_MIN ? 'tall' : 'cover';
+  const around = (sl: Slide): React.CSSProperties | undefined => {
+    if (!sl.fill || !sl.edge || fit === 'cover') return undefined;
+    const { side, top, band } = sl.edge;
+    // Wide: colour beside the card, its band continuing at the same height. Tall: colour above and below.
+    return fit === 'wide'
+      ? { background: `linear-gradient(to bottom, ${side} 0 ${BAND_AT}%, ${band} ${BAND_AT}% 100%)` }
+      : { background: `linear-gradient(to bottom, ${top} 0 50%, ${band} 50% 100%)` };
+  };
   const reduced = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
   useEffect(() => setI(0), [n]);
@@ -97,7 +140,11 @@ function Showcase({ slides }: { slides: Slide[] }) {
 
   return (
     <section
-      className="flex h-full min-h-0 flex-col rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-8"
+      className={cn(
+        'group flex h-full min-h-0 flex-col outline-none',
+        // Filling the panel leaves no room for an outer ring, so the ring is drawn inside (below).
+        !full && 'rounded-xl focus-visible:ring-2 focus-visible:ring-primary/40 focus-visible:ring-offset-8',
+      )}
       aria-roledescription="carousel"
       aria-label="Booklab Bookshop"
       tabIndex={0}
@@ -110,8 +157,9 @@ function Showcase({ slides }: { slides: Slide[] }) {
       onFocus={() => setPaused(true)}
       onBlur={() => setPaused(false)}
     >
-      {/* Stage: one picture at a time, whole, on the plain panel; no frame, shadow or backdrop. */}
+      {/* Stage: one picture at a time; no frame or shadow. */}
       <div
+        ref={stageRef}
         className="relative min-h-0 flex-1"
         onTouchStart={(e) => (touchX.current = e.touches[0].clientX)}
         onTouchEnd={(e) => {
@@ -130,16 +178,29 @@ function Showcase({ slides }: { slides: Slide[] }) {
             // Loaded up front (a few hundred KB in all), so no slide turns to an empty frame on a slow line.
             decoding="async"
             className={cn(
-              'absolute inset-0 h-full w-full object-contain transition-opacity duration-700',
+              'absolute inset-0 h-full w-full transition-opacity duration-700',
+              sl.fill && fit === 'cover' ? 'object-cover' : 'object-contain',
               k === i ? 'opacity-100' : 'opacity-0',
             )}
+            style={around(sl)}
           />
         ))}
+        {full && (
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 ring-inset group-focus-visible:ring-4 group-focus-visible:ring-white/80"
+          />
+        )}
       </div>
 
       {/* Caption and position */}
-      <div className="mt-8 flex items-end justify-between gap-6 text-[#2a1a10]">
-        <div aria-live="polite" className="min-w-0 min-h-[3.5rem]">
+      <div
+        className={cn(
+          'flex items-end gap-6 text-[#2a1a10]',
+          full ? 'absolute inset-x-0 bottom-3 justify-center' : 'mt-8 justify-between',
+        )}
+      >
+        <div aria-live="polite" className={cn('min-w-0', full ? 'sr-only' : 'min-h-[3.5rem]')}>
           {s.title && <h2 className="text-xl font-semibold leading-tight">{s.title}</h2>}
           {s.subtitle && <p className="mt-1 max-w-xl text-sm leading-relaxed text-[#2a1a10]/65">{s.subtitle}</p>}
         </div>
@@ -154,7 +215,13 @@ function Showcase({ slides }: { slides: Slide[] }) {
                 aria-current={k === i}
                 className={cn(
                   'h-2 rounded-full transition-all duration-300',
-                  k === i ? 'w-6 bg-[#C25608]' : 'w-2 bg-[#2a1a10]/20 hover:bg-[#2a1a10]/40',
+                  s.fill
+                    ? k === i
+                      ? 'w-6 bg-white'
+                      : 'w-2 bg-white/40 hover:bg-white/70'
+                    : k === i
+                      ? 'w-6 bg-[#C25608]'
+                      : 'w-2 bg-[#2a1a10]/20 hover:bg-[#2a1a10]/40',
                 )}
               />
             ))}
@@ -251,15 +318,20 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen bg-background md:grid md:h-screen md:grid-cols-12">
       {/* Carousel — 8 of 12 columns */}
-      {/* A plain, light panel with plenty of room around each picture. */}
-      <aside className="relative hidden overflow-hidden bg-white md:col-span-8 md:flex md:flex-col md:px-16 md:py-14 lg:px-24 lg:py-16 xl:px-32">
+      {/* A plain, light panel with room around each picture; holiday cards fill it instead. */}
+      <aside
+        className={cn(
+          'relative hidden overflow-hidden bg-white md:col-span-8 md:flex md:flex-col',
+          slides.every((sl) => sl.fill) ? '' : 'md:px-16 md:py-14 lg:px-24 lg:py-16 xl:px-32',
+        )}
+      >
         <div className="min-h-0 flex-1">
           <Showcase slides={slides} />
         </div>
       </aside>
 
       {/* Sign-in — 4 of 12 columns */}
-      <main className="flex min-h-screen flex-col justify-center border-l border-border bg-background px-6 py-10 sm:px-10 md:col-span-4 md:min-h-0 md:overflow-y-auto md:px-8 lg:px-10 xl:px-14">
+      <main className="flex min-h-screen flex-col justify-center border-l border-border bg-white px-6 py-10 sm:px-10 md:col-span-4 md:min-h-0 md:overflow-y-auto md:px-8 lg:px-10 xl:px-14">
         <div className="mx-auto w-full max-w-[380px]">
           <div className="flex items-center gap-3">
             <img src="/logo.jpeg" alt="" className="h-12 w-12 rounded-xl object-cover ring-1 ring-border" />
