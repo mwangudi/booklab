@@ -1,11 +1,12 @@
 import { Link } from 'react-router-dom';
-import { Boxes, PackagePlus, Plus, ReceiptText, ShoppingCart, TrendingUp, Wallet } from 'lucide-react';
+import { Boxes, PackagePlus, Plus, ReceiptText, ShoppingCart, TrendingUp, Trophy, Wallet } from 'lucide-react';
 import { useApi } from '../lib/useApi';
 import { useAuth } from '../lib/auth';
 import { useLaptop } from '../lib/laptop';
 import { useCan } from '../lib/permissions';
 import { dateShort, fmt, money, startOfMonth, today } from '../lib/format';
-import type { PnlReport, StockValuation, TodayByBranch } from '../types';
+import type { PnlReport, StockValuation, TodayByBranch, TopSellersReport } from '../types';
+import { TopBars } from './reports/TopSellersReportPage';
 import { Button, Card, KpiCard, Loading, PageHeader, Pill, SectionTitle, Table, Td, Th } from '../components/ui';
 import { DueStockTakes } from '../components/StockTakeSchedule';
 import { invoicePath } from '../lib/invoiceLink';
@@ -81,6 +82,39 @@ function InvoiceFollowUp() {
             </div>
           )}
         </div>
+      )}
+    </Card>
+  );
+}
+
+/** This month's five best sellers by units, opening the full report. */
+function BestSellersCard() {
+  const from = startOfMonth();
+  const { data, error } = useApi<TopSellersReport>(`/api/reports/top-sellers?from=${from}&to=${today()}T23:59:59&sort=qty&limit=5`);
+  const month = new Date().toLocaleDateString('en-KE', { month: 'long' });
+  return (
+    <Card className="p-5 flex flex-col">
+      <SectionTitle right={<Link to="/reports/top-sellers" className="text-xs text-primary hover:underline">Full report</Link>}>
+        <span className="flex items-center gap-2">
+          <Trophy className="h-4 w-4 text-[#b7791f]" /> Best sellers in {month}
+        </span>
+      </SectionTitle>
+      {!data ? (
+        <p className="text-sm text-muted-foreground py-6 text-center">{error ? 'Could not load best sellers.' : 'Loading…'}</p>
+      ) : data.rows.length === 0 ? (
+        <p className="text-sm text-muted-foreground py-6 text-center">No sales yet this month.</p>
+      ) : (
+        <>
+          <TopBars rows={data.rows} sort="qty" compact />
+          <div className="mt-4 pt-3 border-t border-border flex items-center justify-between gap-3 text-xs text-muted-foreground">
+            <span>
+              {fmt(data.summary.products)} products · {fmt(data.summary.units)} units · {money(data.summary.revenue)}
+            </span>
+            <Link to="/reports/top-sellers" className="shrink-0 font-medium text-primary hover:underline">
+              See all →
+            </Link>
+          </div>
+        </>
       )}
     </Card>
   );
@@ -196,6 +230,7 @@ export default function DashboardPage() {
           {can('customer.view', 'invoice.create') && <InvoiceFollowUp />}
 
           <div className="grid lg:grid-cols-2 gap-6">
+            {canManage && <BestSellersCard />}
             <Card className="p-5">
               <SectionTitle right={<Link to="/sales" className="text-xs text-primary hover:underline">View all</Link>}>
                 Today’s sales by branch
@@ -224,7 +259,8 @@ export default function DashboardPage() {
               )}
             </Card>
 
-            <Card className="p-5">
+            {/* With the best-sellers card beside today's sales, this one takes the full row. */}
+            <Card className={canManage ? 'p-5 lg:col-span-2' : 'p-5'}>
               <SectionTitle right={<Link to="/stock" className="text-xs text-primary hover:underline">Manage stock</Link>}>
                 Stock valuation by branch
               </SectionTitle>

@@ -3,6 +3,21 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-24 — Best sellers report and dashboard card
+
+- New report, **Reports → Best sellers** (admin and manager). It ranks products by units sold or by
+  sales value for any dates and branch, with quick buttons for this month, the last 30 or 90 days,
+  and this year. For each product it shows units, how many sales it was in, sales value after
+  discounts, profit and margin, and stock on hand ("Out" in red). It also gives totals by category.
+- It counts till sales and delivered invoices, and leaves out voided sales. Invoice lines that are
+  no product (services) are shown on their own as service charges, not added to any product.
+- **CSV** and **PDF** buttons download the full list, named with the branch and the dates.
+- The dashboard has a **Best sellers in <month>** card with this month's top 5 and a link to the full
+  report. Stock valuation by branch now runs the full width below it.
+- PDF reports: headings of number columns now sit over the numbers, on the right.
+- Sales report: its totals now cover every sale in the period. Before, a period with more than
+  5,000 sales showed totals for only the latest 5,000.
+
 ## 2026-12-23 — Holiday cards on the sign-in screen
 
 - Until 10 January 2027 the staff sign-in screen shows only four holiday cards in turn: Christmas,

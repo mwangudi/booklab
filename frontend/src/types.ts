@@ -555,6 +555,26 @@ export interface ZReport {
   voids: Array<{ id: number; total: number; reason: string | null; by: string; at: string | null }>;
 }
 
+export interface TopSellersReport {
+  sort: 'qty' | 'revenue';
+  summary: { products: number; units: number; revenue: number; profit: number; txns: number; otherCharges: number };
+  byCategory: Array<{ category: string; products: number; qty: number; revenue: number }>;
+  rows: Array<{
+    rank: number;
+    bookId: number;
+    title: string;
+    sku: string;
+    category: string;
+    unit: string;
+    qty: number;
+    salesCount: number;
+    revenue: number;
+    profit: number;
+    margin: number;
+    onHand: number;
+  }>;
+}
+
 export interface LowStockReport {
   threshold: number;
   summary: { skuCount: number; outCount: number; lowCount: number; reorderCost: number };

@@ -96,6 +96,10 @@ export function downloadPdfReport(opts: { title: string; meta?: string[]; sectio
       styles: { fontSize: 8, cellPadding: 4, overflow: 'linebreak' },
       headStyles: { fillColor: [255, 237, 213], textColor: [154, 52, 18], fontStyle: 'bold' },
       columnStyles,
+      // Number columns: line the heading up over the figures, not at the left edge.
+      didParseCell: (c) => {
+        if (c.section === 'head' && numeric.has(c.column.index)) c.cell.styles.halign = 'right';
+      },
     });
     y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 18;
   }

@@ -42,6 +42,7 @@ import SalesReportPage from './pages/reports/SalesReportPage';
 import StockReportPage from './pages/reports/StockReportPage';
 import ZReportPage from './pages/reports/ZReportPage';
 import LowStockReportPage from './pages/reports/LowStockReportPage';
+import TopSellersReportPage from './pages/reports/TopSellersReportPage';
 import BranchesPage from './pages/BranchesPage';
 import BranchUpsertPage from './pages/BranchUpsertPage';
 import UsersPage from './pages/UsersPage';
@@ -135,6 +136,7 @@ export const router = createBrowserRouter([
           { path: 'reports/stock', element: <ManagerOnly><StockReportPage /></ManagerOnly> },
           { path: 'reports/zreport', element: <ManagerOnly><ZReportPage /></ManagerOnly> },
           { path: 'reports/low-stock', element: <ManagerOnly><LowStockReportPage /></ManagerOnly> },
+          { path: 'reports/top-sellers', element: <ManagerOnly><TopSellersReportPage /></ManagerOnly> },
 
           { path: 'branches', element: <AdminOnly><BranchesPage /></AdminOnly> },
           { path: 'branches/new', element: <AdminOnly><BranchUpsertPage /></AdminOnly> },

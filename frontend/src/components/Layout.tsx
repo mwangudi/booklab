@@ -30,6 +30,7 @@ import {
   Warehouse,
   X,
   Smartphone,
+  Trophy,
 } from 'lucide-react';
 import { logout, useAuth, type AuthUser, type Role } from '../lib/auth';
 import { useRefreshCapabilities, userCan, type Capability } from '../lib/permissions';
@@ -136,6 +137,7 @@ const GROUPS: NavGroup[] = [
       { to: '/reports/zreport', label: 'Daily Z-report', icon: <ClipboardList className={ic} />, roles: ['ADMIN', 'MANAGER'] },
       { to: '/reports/pnl', label: 'Profit & Loss', icon: <BarChart3 className={ic} />, roles: ['ADMIN', 'MANAGER'] },
       { to: '/reports/sales', label: 'Sales report', icon: <LineChart className={ic} />, roles: ['ADMIN', 'MANAGER'] },
+      { to: '/reports/top-sellers', label: 'Best sellers', icon: <Trophy className={ic} />, roles: ['ADMIN', 'MANAGER'] },
       { to: '/reports/stock', label: 'Stock report', icon: <Warehouse className={ic} />, roles: ['ADMIN', 'MANAGER'] },
       { to: '/reports/low-stock', label: 'Re-order report', icon: <Package className={ic} />, roles: ['ADMIN', 'MANAGER'] },
     ],
