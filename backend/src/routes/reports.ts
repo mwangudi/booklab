@@ -353,27 +353,45 @@ export async function reportRoutes(app: FastifyInstance) {
    * taken out, and anything Booklab does not record). Main website only: a laptop holds only
    * part of the records.
    */
-  app.get('/balance-sheet', { preHandler: requireRole('ADMIN') }, async (_req, reply) => {
+  app.get('/balance-sheet', { preHandler: requireRole('ADMIN') }, async (req, reply) => {
     if (onLaptop) return reply.code(409).send({ error: 'Open the balance sheet on www.booklabbookshop.co.ke: a laptop holds only part of the records, so its figures would be wrong.' });
     const n = (v: unknown) => Number(v ?? 0);
     const r2 = (v: number) => Math.round(v * 100) / 100;
+    // As at a moment (the page sends the end of the chosen day); now when none is given.
+    const { asAt } = req.query as { asAt?: string };
+    const now = new Date();
+    const given = asAt ? new Date(asAt) : null;
+    if (given && Number.isNaN(given.getTime())) return reply.code(400).send({ error: 'Choose a valid date.' });
+    const at = given && given < now ? given : now;
+    const isNow = at === now;
+    // Today takes every record as it stands, future-dated ones included (payroll is dated the month's end).
+    const upTo = isNow ? undefined : { lte: at };
+    const after = { gt: at };
 
-    const [branches, stock, invoices, allocated, unallocated, customers, suppliers, posted, supplierPaid, expenseSum] = await Promise.all([
+    const [branches, stock, laterMoves, invoices, allocated, unallocated, customers, suppliers, posted, supplierPaid, expenseSum, invoiceLog] = await Promise.all([
       app.prisma.branch.findMany({ select: { id: true, name: true }, orderBy: { name: 'asc' } }),
-      app.prisma.stock.findMany({ where: { book: { deletedAt: null } }, select: { branchId: true, quantity: true, costPrice: true, book: { select: { costPrice: true } } } }),
-      app.prisma.invoice.findMany({ where: { OR: [{ deletedAt: null, status: { in: ['ISSUED', 'DELIVERED', 'PAID'] } }, { status: 'CANCELLED' }] }, select: { id: true, customerId: true, status: true, total: true, subtotal: true, saleId: true, deliveredAt: true } }),
-      app.prisma.customerPayment.groupBy({ by: ['invoiceId'], where: { deletedAt: null, invoiceId: { not: null } }, _sum: { amount: true } }),
-      app.prisma.customerPayment.groupBy({ by: ['customerId'], where: { deletedAt: null, invoiceId: null }, _sum: { amount: true } }),
-      app.prisma.customer.findMany({ select: { id: true, openingBalance: true } }),
-      app.prisma.supplier.findMany({ select: { id: true, openingBalance: true } }),
-      app.prisma.goodsReceipt.groupBy({ by: ['supplierId'], where: { deletedAt: null, status: 'POSTED' }, _sum: { totalCost: true } }),
-      app.prisma.supplierPayment.groupBy({ by: ['supplierId'], where: { deletedAt: null }, _sum: { amount: true } }),
-      app.prisma.expense.aggregate({ where: { deletedAt: null }, _sum: { amount: true } }),
+      app.prisma.stock.findMany({ where: { book: { deletedAt: null } }, select: { branchId: true, bookId: true, quantity: true, costPrice: true, book: { select: { costPrice: true } } } }),
+      // Every stock change is a movement, so stock on an earlier day is today's less what moved since.
+      isNow ? Promise.resolve([]) : app.prisma.stockMovement.groupBy({ by: ['branchId', 'bookId'], where: { deletedAt: null, createdAt: after }, _sum: { delta: true } }),
+      app.prisma.invoice.findMany({ where: { OR: [{ deletedAt: null, status: { in: ['ISSUED', 'DELIVERED', 'PAID'] } }, { status: 'CANCELLED' }] }, select: { id: true, customerId: true, status: true, total: true, subtotal: true, saleId: true, deliveredAt: true, updatedAt: true } }),
+      app.prisma.customerPayment.groupBy({ by: ['invoiceId'], where: { deletedAt: null, invoiceId: { not: null }, paidAt: upTo }, _sum: { amount: true } }),
+      app.prisma.customerPayment.groupBy({ by: ['customerId'], where: { deletedAt: null, invoiceId: null, paidAt: upTo }, _sum: { amount: true } }),
+      app.prisma.customer.findMany({ select: { id: true, openingBalance: true, openingBalanceDate: true } }),
+      app.prisma.supplier.findMany({ select: { id: true, openingBalance: true, openingBalanceDate: true } }),
+      app.prisma.goodsReceipt.groupBy({ by: ['supplierId'], where: { deletedAt: null, status: 'POSTED', postedAt: upTo }, _sum: { totalCost: true } }),
+      app.prisma.supplierPayment.groupBy({ by: ['supplierId'], where: { deletedAt: null, paidAt: upTo }, _sum: { amount: true } }),
+      app.prisma.expense.aggregate({ where: { deletedAt: null, incurredAt: upTo }, _sum: { amount: true } }),
+      // Invoice history, for an earlier day: when each was marked paid, and what each later change added.
+      isNow ? Promise.resolve([]) : app.prisma.auditLog.findMany({ where: { entity: 'invoice', action: { in: ['MARK_PAID', 'UPDATE'] } }, select: { entityId: true, action: true, createdAt: true, details: true }, orderBy: { createdAt: 'asc' } }),
     ]);
 
-    // Stock at cost, as the dashboard values it.
+    // Stock at cost, as the dashboard values it (today's cost prices, also for an earlier day).
+    const moved = new Map(laterMoves.map((m) => [`${m.branchId}:${m.bookId}`, n(m._sum.delta)]));
     const stockBy = new Map<number, number>();
-    for (const s of stock) stockBy.set(s.branchId, (stockBy.get(s.branchId) ?? 0) + s.quantity * n(s.costPrice ?? s.book.costPrice));
+    for (const s of stock) {
+      const qty = s.quantity - (moved.get(`${s.branchId}:${s.bookId}`) ?? 0);
+      stockBy.set(s.branchId, (stockBy.get(s.branchId) ?? 0) + qty * n(s.costPrice ?? s.book.costPrice));
+    }
     const stockByBranch = branches.map((b) => ({ branchId: b.id, name: b.name, value: r2(stockBy.get(b.id) ?? 0) })).filter((b) => b.value !== 0);
     const stockValue = r2([...stockBy.values()].reduce((a, v) => a + v, 0));
 
@@ -383,27 +401,74 @@ export async function reportRoutes(app: FastifyInstance) {
     // uses up the customer's payments not tied to an invoice first; only what is still uncovered
     // is taken as money received without a payment row.
     const paidOn = new Map(allocated.map((p) => [p.invoiceId as number, n(p._sum.amount)]));
-    const owedBy = new Map<number, number>(customers.map((c) => [c.id, n(c.openingBalance)]));
+    // An opening balance dated after the day counts as nothing yet; the customer's other records still count.
+    const openingThen = (c: { openingBalance: unknown; openingBalanceDate: Date | null }) =>
+      isNow || c.openingBalanceDate == null || c.openingBalanceDate <= at ? n(c.openingBalance) : 0;
+    const owedBy = new Map<number, number>(customers.map((c) => [c.id, openingThen(c)]));
     const add = (id: number, v: number) => owedBy.set(id, (owedBy.get(id) ?? 0) + v);
     const markedPaid = new Map<number, number>();
     // A delivery makes a sale only when it moves stock, so invoices with no product lines never
     // made one. A sale voided at the till has already left the sales total.
-    const [withGoods, voided] = await Promise.all([
+    // Invoice history from the audit trail. A row synced from a laptop keeps the laptop's own invoice
+    // id, so a row counts only when its invoice number matches too.
+    type Hist = { marks: Date[]; laterSales: number[]; totalThen: number | null };
+    const numberOf = new Map<number, string>();
+    const hist = new Map<number, Hist>();
+    const histOf = (id: number) => { let h = hist.get(id); if (!h) { h = { marks: [], laterSales: [], totalThen: null }; hist.set(id, h); } return h; };
+    if (!isNow) {
+      const numbers = await app.prisma.invoice.findMany({ where: { id: { in: invoices.map((i) => i.id) } }, select: { id: true, number: true } });
+      for (const x of numbers) numberOf.set(x.id, x.number);
+      for (const l of invoiceLog) {
+        if (l.entityId == null || !numberOf.has(l.entityId)) continue;
+        let d: { number?: string; renumberedFrom?: string; saleId?: number | null; totalBefore?: number } = {};
+        try { d = JSON.parse(l.details ?? '{}'); } catch { continue; }
+        if (d.number !== numberOf.get(l.entityId) && d.renumberedFrom !== numberOf.get(l.entityId)) continue;
+        const h = histOf(l.entityId);
+        if (l.action === 'MARK_PAID') h.marks.push(l.createdAt);
+        else {
+          if (typeof d.saleId === 'number') h.laterSales.push(d.saleId);
+          // The total just before the first change after the day is what the invoice stood at that day.
+          if (l.createdAt > at && h.totalThen == null && typeof d.totalBefore === 'number') h.totalThen = d.totalBefore;
+        }
+      }
+    }
+    const saleIds = new Set<number>();
+    for (const i of invoices) if (i.saleId != null) saleIds.add(i.saleId);
+    for (const h of hist.values()) for (const id of h.laterSales) saleIds.add(id);
+    const [withGoods, invSales] = await Promise.all([
       app.prisma.invoiceItem.groupBy({ by: ['invoiceId'], where: { bookId: { not: null }, invoiceId: { in: invoices.map((i) => i.id) } } }),
-      app.prisma.sale.findMany({ where: { voidedAt: { not: null }, id: { in: invoices.map((i) => i.saleId).filter((v): v is number => v != null) } }, select: { id: true, total: true } }),
+      app.prisma.sale.findMany({ where: { id: { in: [...saleIds] } }, select: { id: true, total: true, createdAt: true, voidedAt: true } }),
     ]);
     const hasGoods = new Set(withGoods.map((g) => g.invoiceId));
-    const voidedTotal = new Map(voided.map((v) => [v.id, n(v.total)]));
+    const saleById = new Map(invSales.map((v) => [v.id, v]));
+    const voidedBy = (v: { voidedAt: Date | null }) => v.voidedAt != null && v.voidedAt <= at;
+    const standing = (v: { createdAt: Date; voidedAt: Date | null } | undefined) => !!v && v.createdAt <= at && !voidedBy(v);
     let invoiceSales = 0;
     for (const i of invoices) {
       const paid = paidOn.get(i.id) ?? 0;
-      const delivered = i.deliveredAt != null || i.saleId != null;
+      const first = i.saleId != null ? saleById.get(i.saleId) : undefined;
+      const h = hist.get(i.id);
+      const deliveredOn = i.deliveredAt ?? first?.createdAt ?? null;
+      const delivered = deliveredOn != null && deliveredOn <= at;
       if (i.status === 'CANCELLED') { add(i.customerId, -paid); continue; }
-      // All of a delivered invoice's sales together come to its subtotal (before VAT), however many deliveries.
-      // Less its first sale if that was voided: later deliveries' sales still stand.
-      if (delivered && hasGoods.has(i.id)) invoiceSales += Math.max(0, n(i.subtotal) - (i.saleId != null ? voidedTotal.get(i.saleId) ?? 0 : 0));
-      const left = n(i.total) - paid;
-      if (i.status === 'PAID') {
+      if (delivered && hasGoods.has(i.id)) {
+        if (isNow || i.updatedAt <= at) {
+          // All of a delivered invoice's sales together come to its subtotal (before VAT), however many
+          // deliveries, less its first sale if that was voided: later deliveries' sales still stand.
+          // Unchanged since an earlier day, it stood then as it stands now.
+          invoiceSales += Math.max(0, n(i.subtotal) - (first && voidedBy(first) ? n(first.total) : 0));
+        } else {
+          // For an earlier day, on an invoice changed since: its first sale and any sale from goods added
+          // later (from the website's audit trail), made by then and still standing.
+          const ids = new Set([...(i.saleId != null ? [i.saleId] : []), ...(h?.laterSales ?? [])]);
+          for (const id of ids) { const v = saleById.get(id); if (standing(v)) invoiceSales += n(v!.total); }
+        }
+      }
+      const total = !isNow && h?.totalThen != null ? h.totalThen : n(i.total);
+      const left = total - paid;
+      // Marked paid by then: the audit trail says when; with no entry, the invoice's last change stands in.
+      const paidThen = i.status === 'PAID' && (isNow || (h?.marks.length ? h.marks[0] <= at : i.updatedAt <= at));
+      if (paidThen) {
         if (left > 0) markedPaid.set(i.customerId, (markedPaid.get(i.customerId) ?? 0) + left);
         else add(i.customerId, left);
       } else if (delivered) add(i.customerId, left);
@@ -426,16 +491,18 @@ export async function reportRoutes(app: FastifyInstance) {
     const paidTo = new Map(supplierPaid.map((p) => [p.supplierId, n(p._sum.amount)]));
     let payables = 0, supplierAdvances = 0, creditors = 0;
     for (const s of suppliers) {
-      const v = n(s.openingBalance) + (billed.get(s.id) ?? 0) - (paidTo.get(s.id) ?? 0);
+      const v = openingThen(s) + (billed.get(s.id) ?? 0) - (paidTo.get(s.id) ?? 0);
       if (v > 0.005) { payables += v; creditors += 1; } else if (v < -0.005) supplierAdvances += -v;
     }
 
     // Cash, M-Pesa and bank: money in less money out. Sales made from an invoice are not cash
     // received; their money arrives as the customer's payments.
+    // Sales made by then and not voided by then.
+    const saleThen = isNow ? { voidedAt: null } : { createdAt: upTo, OR: [{ voidedAt: null }, { voidedAt: after }] };
     const [customerPaid, allSales, items] = await Promise.all([
-      app.prisma.customerPayment.aggregate({ where: { deletedAt: null }, _sum: { amount: true } }),
-      app.prisma.sale.aggregate({ where: { voidedAt: null }, _sum: { total: true } }),
-      app.prisma.saleItem.findMany({ where: { sale: { voidedAt: null } }, select: { quantity: true, costPrice: true } }),
+      app.prisma.customerPayment.aggregate({ where: { deletedAt: null, paidAt: upTo }, _sum: { amount: true } }),
+      app.prisma.sale.aggregate({ where: saleThen, _sum: { total: true } }),
+      app.prisma.saleItem.findMany({ where: { sale: saleThen }, select: { quantity: true, costPrice: true } }),
     ]);
     const tillSales = Math.max(0, n(allSales._sum.total) - invoiceSales);
     const cashIn = { sales: tillSales, customerPayments: n(customerPaid._sum.amount), settledInvoices: settledWithoutPayment };
@@ -451,7 +518,8 @@ export async function reportRoutes(app: FastifyInstance) {
     const liabilitiesTotal = payables + customerCredit;
     const equityTotal = assetsTotal - liabilitiesTotal;
     return {
-      asAt: new Date().toISOString(),
+      asAt: at.toISOString(),
+      today: isNow,
       assets: { stock: stockValue, stockByBranch, receivables: r2(receivables), debtors, supplierAdvances: r2(supplierAdvances), cash: r2(cash), total: r2(assetsTotal) },
       liabilities: { payables: r2(payables), creditors, customerCredit: r2(customerCredit), total: r2(liabilitiesTotal) },
       equity: { profitToDate: r2(profitToDate), other: r2(equityTotal - profitToDate), total: r2(equityTotal) },

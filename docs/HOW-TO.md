@@ -472,15 +472,16 @@ It counts till sales and delivered invoices, after discounts, and leaves out voi
 
 Who can: admin only, on www.booklabbookshop.co.ke. A laptop holds only part of the records, so it does not show one.
 
-1. Open **Reports → Balance sheet**. It is worked out as at the moment you open it.
-2. Read the three cards at the top: **Total assets**, **Total liabilities** and **Equity (net worth)**, which is assets less liabilities.
-3. Read the statement below them:
+1. Open **Reports → Balance sheet**. It shows the business as at now.
+2. To see an earlier day, choose a date under **As at the end of**, or press **End of last week**, **End of last month**, **End of last quarter** or **End of last year**. **Today** goes back to now. Stock on an earlier day is valued at today's cost prices.
+3. Read the three cards at the top: **Total assets**, **Total liabilities** and **Equity (net worth)**, which is assets less liabilities.
+4. Read the statement below them:
    - **Stock at cost**: every branch's stock at what it cost. The table at the bottom splits it by branch.
    - **Customers owe us**: opening balances plus what is left on invoices already delivered, less payments not tied to an invoice.
    - **Cash, M-Pesa and bank**: till sales and customer payments, less expenses and supplier payments. **How cash is worked out** shows each part.
    - **We owe suppliers**: opening balances plus posted deliveries, less payments.
    - **Customers paid in advance**: money paid on invoices not delivered yet, or more than a customer owed.
-4. Press **CSV** for Excel or **PDF** to print or send.
+5. Press **CSV** for Excel or **PDF** to print or send. The file is named with the day.
 
 Booklab has no opening cash figure and does not record bank deposits, loans, equipment, money the owner puts in or takes out, or VAT paid to KRA. All of these land in **Capital and other**, so read that line with care.
 

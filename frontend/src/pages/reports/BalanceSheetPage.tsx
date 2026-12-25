@@ -1,9 +1,36 @@
+import { useState } from 'react';
 import { Download, FileText } from 'lucide-react';
 import { useApi } from '../../lib/useApi';
-import { dateTime, fmt, money, num, today } from '../../lib/format';
+import { dateShort, dateTime, fmt, isoDate, money, num, today } from '../../lib/format';
 import { downloadCsv, downloadPdfReport } from '../../lib/reportExport';
+import { cn } from '../../lib/utils';
 import type { BalanceSheet } from '../../types';
-import { Button, Card, KpiCard, Loading, PageHeader, SectionTitle, Table, Td, Th } from '../../components/ui';
+import { Button, Card, FormField, Input, KpiCard, Loading, PageHeader, SectionTitle, Table, Td, Th } from '../../components/ui';
+
+/** The last day of the week before this one (weeks end on Sunday). */
+const endOfLastWeek = () => {
+  const d = new Date();
+  d.setDate(d.getDate() - (d.getDay() === 0 ? 7 : d.getDay()));
+  return isoDate(d);
+};
+/** The last day of the month `back` months ago (1 = last month). */
+const endOfMonth = (back: number) => {
+  const d = new Date();
+  return isoDate(new Date(d.getFullYear(), d.getMonth() - back + 1, 0));
+};
+const endOfLastQuarter = () => {
+  const d = new Date();
+  return isoDate(new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3, 0));
+};
+const endOfLastYear = () => `${new Date().getFullYear() - 1}-12-31`;
+
+const PRESETS: Array<{ label: string; day: () => string }> = [
+  { label: 'Today', day: today },
+  { label: 'End of last week', day: endOfLastWeek },
+  { label: 'End of last month', day: () => endOfMonth(1) },
+  { label: 'End of last quarter', day: endOfLastQuarter },
+  { label: 'End of last year', day: endOfLastYear },
+];
 
 type Line = { label: string; note?: string; amount: number; total?: boolean };
 
@@ -14,7 +41,7 @@ const less = (v: number) => money(v ? -v : 0);
 function statement(d: BalanceSheet) {
   const a = d.assets, l = d.liabilities, e = d.equity;
   const assets: Line[] = [
-    { label: 'Stock at cost', note: 'what the stock on hand cost, all branches', amount: a.stock },
+    { label: 'Stock at cost', note: d.today ? 'what the stock on hand cost, all branches' : 'stock held that day, all branches, at today\'s cost prices', amount: a.stock },
     { label: 'Customers owe us', note: `${fmt(a.debtors)} customers, unpaid invoices already delivered`, amount: a.receivables },
     ...(a.supplierAdvances ? [{ label: 'Paid to suppliers in advance', amount: a.supplierAdvances }] : []),
     { label: 'Cash, M-Pesa and bank', note: 'money in less money out recorded in Booklab', amount: a.cash },
@@ -26,7 +53,7 @@ function statement(d: BalanceSheet) {
     { label: 'Total liabilities', amount: l.total, total: true },
   ];
   const equity: Line[] = [
-    { label: 'Profit to date', note: 'sales less cost of goods and expenses, since records began', amount: e.profitToDate },
+    { label: 'Profit to date', note: d.today ? 'sales less cost of goods and expenses, since records began' : 'sales less cost of goods and expenses, from when records began to that day', amount: e.profitToDate },
     { label: 'Capital and other', note: 'money put in or taken out, and anything Booklab does not record', amount: e.other },
     { label: 'Total equity (assets less liabilities)', amount: e.total, total: true },
   ];
@@ -55,8 +82,13 @@ function Part({ title, lines }: { title: string; lines: Line[] }) {
 }
 
 export default function BalanceSheetPage() {
-  const { data, loading, error } = useApi<BalanceSheet>('/api/reports/balance-sheet', []);
-  const asAt = data ? dateTime(data.asAt) : '';
+  const [day, setDay] = useState(today());
+  const isToday = day >= today();
+  // The end of the chosen day, in this computer's time; today means now.
+  const query = isToday || !/^\d{4}-\d{2}-\d{2}$/.test(day) ? '' : `?asAt=${encodeURIComponent(new Date(`${day}T23:59:59.999`).toISOString())}`;
+  const { data, loading, error } = useApi<BalanceSheet>(`/api/reports/balance-sheet${query}`, [query]);
+  const asAt = data ? (data.today ? dateTime(data.asAt) : `the end of ${dateShort(data.asAt)}`) : '';
+  const fileDay = data && !data.today ? day : today();
   const parts = data ? statement(data) : null;
   const ready = !!data && !loading && !error;
 
@@ -67,7 +99,7 @@ export default function BalanceSheetPage() {
       for (const x of lines) rows.push([name, x.label, num(x.amount)]);
     }
     for (const b of data.assets.stockByBranch) rows.push(['Stock by branch', b.name, num(b.value)]);
-    downloadCsv(`balance-sheet-${today()}.csv`, ['Part', 'Item', 'Amount (KES)'], rows);
+    downloadCsv(`balance-sheet-${fileDay}.csv`, ['Part', 'Item', 'Amount (KES)'], rows);
   };
 
   const exportPdf = () => {
@@ -75,8 +107,8 @@ export default function BalanceSheetPage() {
     const sec = (heading: string, lines: Line[]) => ({ heading, headers: ['Item', 'Amount'], numeric: [1], rows: lines.map((x) => [x.label, money(x.amount)]), bold: lines.flatMap((x, i) => (x.total ? [i] : [])) });
     downloadPdfReport({
       title: 'Balance Sheet',
-      meta: [`As at: ${asAt}`, 'Scope: whole business, all branches'],
-      filename: `balance-sheet-${today()}.pdf`,
+      meta: [`As at: ${data.today ? asAt : `end of ${dateShort(data.asAt)}`}`, 'Scope: whole business, all branches'],
+      filename: `balance-sheet-${fileDay}.pdf`,
       sections: [
         sec('Assets', parts.assets),
         sec('Liabilities', parts.liabilities),
@@ -104,7 +136,7 @@ export default function BalanceSheetPage() {
     <div className="space-y-5">
       <PageHeader
         title="Balance sheet"
-        subtitle={asAt ? `What the business owns and owes, as at ${asAt}.` : 'What the business owns and owes, as at now.'}
+        subtitle={asAt ? `What the business owns and owes, as at ${asAt}.` : 'What the business owns and owes.'}
         right={
           <>
             <Button variant="outline" onClick={exportCsv} disabled={!ready}>
@@ -116,6 +148,30 @@ export default function BalanceSheetPage() {
           </>
         }
       />
+
+      <Card className="p-4 space-y-3">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <FormField label="As at the end of">
+            <Input type="date" value={day} max={today()} onChange={(e) => setDay(e.target.value || today())} />
+          </FormField>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {PRESETS.map((p, n) => {
+            // Two presets can land on the same day: light only the first.
+            const active = day === p.day() && PRESETS.findIndex((q) => q.day() === day) === n;
+            return (
+              <button
+                key={p.label}
+                type="button"
+                onClick={() => setDay(p.day())}
+                className={cn('px-3 py-1 rounded-full text-xs border transition', active ? 'bg-primary text-primary-foreground border-primary' : 'border-border hover:bg-muted')}
+              >
+                {p.label}
+              </button>
+            );
+          })}
+        </div>
+      </Card>
 
       {error ? (
         <Card className="p-5 text-sm text-[#9b2626]">{error}</Card>

@@ -5,6 +5,10 @@ All notable changes to Booklab Bookshop. Dates are release dates to production
 
 ## 2026-12-25 — Balance sheet report; neater Profit & Loss PDF
 
+- The balance sheet can be shown as at the end of any earlier day: pick a date, or press End of last
+  week, End of last month, End of last quarter or End of last year. Stock that day is worked out from
+  the stock movements since, at today's cost prices; payments, deliveries, expenses and sales count
+  only up to that day.
 - New report, **Reports → Balance sheet** (admin only, on the website; laptops refuse it because they
   hold only part of the records). As at the moment it is opened, it shows stock at cost by branch,
   what customers owe on delivered invoices, cash worked out from till sales and customer payments

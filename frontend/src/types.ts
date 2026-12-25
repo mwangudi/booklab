@@ -617,6 +617,8 @@ export interface LoginResponse {
 
 export interface BalanceSheet {
   asAt: string;
+  /** True when worked out as at now, not the end of an earlier day. */
+  today: boolean;
   assets: { stock: number; stockByBranch: Array<{ branchId: number; name: string; value: number }>; receivables: number; debtors: number; supplierAdvances: number; cash: number; total: number };
   liabilities: { payables: number; creditors: number; customerCredit: number; total: number };
   equity: { profitToDate: number; other: number; total: number };
