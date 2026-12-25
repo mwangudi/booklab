@@ -3,7 +3,7 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
-## 2026-12-24 — Best sellers report and dashboard card
+## 2026-12-24 (version 1.4) — Best sellers report and dashboard card
 
 - New report, **Reports → Best sellers** (admin and manager). It ranks products by units sold or by
   sales value for any dates and branch, with quick buttons for this month, the last 30 or 90 days,

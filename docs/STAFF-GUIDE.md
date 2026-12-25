@@ -1,6 +1,6 @@
 # Booklab staff guide
 
-**Version 1.3, 22 December 2026**
+**Version 1.4, 24 December 2026**
 
 How to use Booklab day to day. Sign in at **www.booklabbookshop.co.ke/login** with your own username and password.
 
@@ -92,11 +92,13 @@ It works from the next time that person opens or refreshes the app with internet
 
 - Look through **Administration → Audit log** for voids, discounts, price changes and "below set price" sales. One marked `withoutPermission` was sold offline, and the person signed in when it was sent does not have the right: ask about it.
 - On the **Dashboard**, follow up unpaid invoices and drafts that were never issued.
+- Open **Reports → Best sellers** and re-order any best seller that is running out.
 
 ## What changed
 
 | Version | Date | Changes |
 |---|---|---|
+| 1.4 | 24 Dec 2026 | **Reports → Best sellers**, with a top-5 card on the Dashboard. Download as CSV or PDF |
 | 1.3 | 22 Dec 2026 | Product buttons on a laptop open the website: New product, Edit, Edit in grid |
 | 1.2 | 20 Dec 2026 | Branch laptops show their branch's website sales. Transfers and new suppliers: on the website, not on a branch laptop |
 | 1.1 | 20 Dec 2026 | The same item joins its line on invoices and quotations, also by the bundle or dozen. Save button under the items too |

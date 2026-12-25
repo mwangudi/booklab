@@ -1,6 +1,6 @@
 # Booklab how-to guide
 
-**Version 1.3, 22 December 2026**
+**Version 1.4, 24 December 2026**
 
 Step-by-step instructions for each job. Find the job in the list, then follow its number. The numbers in orange circles on the pictures match **(1)**, **(2)** and so on in the steps. Names and figures in the pictures are made up.
 
@@ -17,7 +17,7 @@ If you cannot see a button described here, your account does not have that right
 | 5. Change a price on a sale | 13. Correct one product's quantity | 21. Record a customer's payment | 31. Pay a supplier |
 | 6. Reprint a receipt | 14. Count the whole branch | 22. Print a customer's statement | 32. Run payroll |
 | 7. Correct a sale | 15. See what needs re-ordering | 23. Answer a website request | 33. See who did what |
-| 8. Sell when the internet is off | 16. See why a quantity changed | **Products** | 34. Read the reports |
+| 8. Sell when the internet is off | 16. See why a quantity changed | **Products** | 34. Read the reports and see the best sellers |
 | | | 24. Add a product | **Branch laptops** |
 | | | 25. Change a price | 35. Sync a laptop |
 | | | 26. Sell by the dozen or box | 36. Update a laptop |
@@ -205,6 +205,8 @@ Who can: admin and managers.
 3. Press **PDF (2)** for a list to send to the supplier.
 
 ![Re-order report](how-to/reorder.png)
+
+Before ordering, look at **Reports → Best sellers** too (number 34): a best seller marked **Out** should go on the order first.
 
 ## 16. See why a quantity changed
 
@@ -444,9 +446,26 @@ Who can: admin and managers. All are under **Reports**, and each can be saved as
 | **Profit & Loss** | Sales, less the cost of the goods and expenses |
 | **Sales report** | Every sale in a period, and how each branch did |
 | **Stock report** | What each branch holds and what it is worth |
+| **Best sellers** | Which products sell most, and how much stock of each is left |
 | **Re-order report** | What has run out or is running low |
 
 Profit is only right if each product's cost is right. **Products → Edit in grid** has a **No cost yet** box that lists those missing one.
+
+### See the best sellers
+
+The **Dashboard** shows this month's five best sellers. Press **Full report (1)** or **See all** for the whole list.
+
+![Best sellers on the dashboard](how-to/best-sellers-card.png)
+
+1. Open **Reports → Best sellers**.
+2. Choose the branch and the dates **(1)**, or press a quick button **(2)**: **This month**, **Last 30 days**, **Last 90 days** or **This year**.
+3. Under **Rank by (3)**, choose **Units sold** for what moves most, or **Sales value** for what brings in the most money.
+4. Read the list. **Times sold** is how many sales a product was in. **On hand** is the stock left; **Out** in red means none.
+5. Press **CSV (4)** for Excel or **PDF** to print or send. Either one holds the whole list, with the branch and dates in its name.
+
+![Best sellers report](how-to/best-sellers.png)
+
+It counts till sales and delivered invoices, after discounts, and leaves out voided sales. Invoice lines that are not a product, such as a service, are not given to any product; the report shows them on their own as service charges.
 
 # Branch laptops
 
