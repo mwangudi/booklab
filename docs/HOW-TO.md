@@ -448,6 +448,7 @@ Who can: admin and managers. All are under **Reports**, and each can be saved as
 | **Stock report** | What each branch holds and what it is worth |
 | **Best sellers** | Which products sell most, and how much stock of each is left |
 | **Re-order report** | What has run out or is running low |
+| **Balance sheet** | What the business owns, what it owes, and what is left (admin only, on the website) |
 
 Profit is only right if each product's cost is right. **Products → Edit in grid** has a **No cost yet** box that lists those missing one.
 
@@ -466,6 +467,22 @@ The **Dashboard** shows this month's five best sellers. Press **Full report (1)*
 ![Best sellers report](how-to/best-sellers.png)
 
 It counts till sales and delivered invoices, after discounts, and leaves out voided sales. Invoice lines that are not a product, such as a service, are not given to any product; the report shows them on their own as service charges.
+
+### See the balance sheet
+
+Who can: admin only, on www.booklabbookshop.co.ke. A laptop holds only part of the records, so it does not show one.
+
+1. Open **Reports → Balance sheet**. It is worked out as at the moment you open it.
+2. Read the three cards at the top: **Total assets**, **Total liabilities** and **Equity (net worth)**, which is assets less liabilities.
+3. Read the statement below them:
+   - **Stock at cost**: every branch's stock at what it cost. The table at the bottom splits it by branch.
+   - **Customers owe us**: opening balances plus what is left on invoices already delivered, less payments not tied to an invoice.
+   - **Cash, M-Pesa and bank**: till sales and customer payments, less expenses and supplier payments. **How cash is worked out** shows each part.
+   - **We owe suppliers**: opening balances plus posted deliveries, less payments.
+   - **Customers paid in advance**: money paid on invoices not delivered yet, or more than a customer owed.
+4. Press **CSV** for Excel or **PDF** to print or send.
+
+Booklab has no opening cash figure and does not record bank deposits, loans, equipment, money the owner puts in or takes out, or VAT paid to KRA. All of these land in **Capital and other**, so read that line with care.
 
 # Branch laptops
 

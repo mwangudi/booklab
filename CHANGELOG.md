@@ -3,6 +3,18 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-25 — Balance sheet report; neater Profit & Loss PDF
+
+- New report, **Reports → Balance sheet** (admin only, on the website; laptops refuse it because they
+  hold only part of the records). As at the moment it is opened, it shows stock at cost by branch,
+  what customers owe on delivered invoices, cash worked out from till sales and customer payments
+  less expenses and supplier payments, what is owed to suppliers, customers' advance payments, and
+  equity (profit to date plus capital and other). **CSV** and **PDF** buttons download it.
+- Opening cash, bank deposits, loans, equipment, owner's money and VAT paid to KRA are not recorded
+  in Booklab, so they show under "Capital and other".
+- Profit & Loss PDF: two-column parts (name and amount) are now a compact table with the amounts
+  in a right-aligned column under a right-aligned heading, instead of stretched across the page.
+
 ## 2026-12-24 (version 1.4) — Best sellers report and dashboard card
 
 - New report, **Reports → Best sellers** (admin and manager). It ranks products by units sold or by
