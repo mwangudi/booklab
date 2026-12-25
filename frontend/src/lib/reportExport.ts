@@ -34,6 +34,8 @@ export type PrintSection = {
   rows: Array<Array<string | number>>;
   /** Column indexes (0-based) to right-align (numbers/currency). */
   numeric?: number[];
+  /** Row indexes (0-based) printed in bold, such as totals. */
+  bold?: number[];
 };
 
 /** Generates and downloads a branded PDF report using jsPDF + autotable. */
@@ -83,8 +85,12 @@ export function downloadPdfReport(opts: { title: string; meta?: string[]; sectio
     y += 6;
 
     const numeric = new Set(s.numeric ?? []);
-    const columnStyles: Record<number, { halign: 'right' }> = {};
+    const columnStyles: Record<number, { halign: 'right'; cellWidth?: number }> = {};
     for (const i of numeric) columnStyles[i] = { halign: 'right' };
+    // A label and one amount: keep the table narrow so each amount sits beside its label
+    // instead of across the page from it.
+    const pair = s.headers.length === 2 && numeric.has(1) && !numeric.has(0);
+    if (pair) columnStyles[1] = { halign: 'right', cellWidth: 120 };
 
     autoTable(doc, {
       startY: y + 4,
@@ -93,12 +99,14 @@ export function downloadPdfReport(opts: { title: string; meta?: string[]; sectio
         ? s.rows.map((r) => r.map((c) => String(c)))
         : [[{ content: 'No records', colSpan: s.headers.length, styles: { halign: 'center', textColor: 150 } } as unknown as string]],
       margin: { left: marginX, right: marginX },
+      tableWidth: pair ? 340 : 'auto',
       styles: { fontSize: 8, cellPadding: 4, overflow: 'linebreak' },
       headStyles: { fillColor: [255, 237, 213], textColor: [154, 52, 18], fontStyle: 'bold' },
       columnStyles,
       // Number columns: line the heading up over the figures, not at the left edge.
       didParseCell: (c) => {
         if (c.section === 'head' && numeric.has(c.column.index)) c.cell.styles.halign = 'right';
+        if (c.section === 'body' && s.bold?.includes(c.row.index)) c.cell.styles.fontStyle = 'bold';
       },
     });
     y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 18;

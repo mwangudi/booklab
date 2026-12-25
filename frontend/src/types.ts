@@ -614,3 +614,13 @@ export interface LoginResponse {
     branchName: string | null;
   };
 }
+
+export interface BalanceSheet {
+  asAt: string;
+  assets: { stock: number; stockByBranch: Array<{ branchId: number; name: string; value: number }>; receivables: number; debtors: number; supplierAdvances: number; cash: number; total: number };
+  liabilities: { payables: number; creditors: number; customerCredit: number; total: number };
+  equity: { profitToDate: number; other: number; total: number };
+  cashIn: { sales: number; customerPayments: number; settledInvoices: number };
+  cashOut: { expenses: number; supplierPayments: number };
+  profit: { revenue: number; cogs: number; expenses: number };
+}
