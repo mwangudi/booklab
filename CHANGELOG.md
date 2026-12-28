@@ -3,7 +3,20 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
-## 2026-12-25 — Balance sheet report; neater Profit & Loss PDF
+## 2026-12-28 (version 1.6) — Make an invoice from a quotation
+
+- A quotation has a **Make invoice** button. It saves the quotation, then makes a draft invoice with
+  the same customer, branch, price tier, VAT settings and lines, at the prices quoted, and marks the
+  quotation accepted. Lines whose price has changed since are listed on the invoice for checking.
+- A quotation with an invoice shows **Open invoice INV-…** instead, so it is not invoiced twice; the
+  invoice shows **From quotation QTN-…**. A declined quotation must have its status changed first.
+- Laptops send the link with the invoice; the website keeps it (migration
+  20261228100000_invoice_from_quotation, additive). Make the invoice where the quotation was made.
+- Cashiers: saving a quotation or invoice checks the minimum price only on lines that are new,
+  re-priced, raised in quantity, or when the customer or price tier changes. A quoted line kept as it
+  was no longer blocks the save.
+
+## 2026-12-25 (version 1.5) — Balance sheet report; neater Profit & Loss PDF
 
 - The balance sheet can be shown as at the end of any earlier day: pick a date, or press End of last
   week, End of last month, End of last quarter or End of last year. Stock that day is worked out from

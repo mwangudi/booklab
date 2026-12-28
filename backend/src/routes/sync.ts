@@ -498,6 +498,10 @@ async function ingestInvoice(tx: Tx, uuid: string, data: Record<string, any>, al
   const customerId = await idByUuid(tx, 'customer', data.customerUuid);
   if (customerId == null) throw new Error('Unknown customerUuid');
   const saleId = data.saleUuid ? (await tx.sale.findUnique({ where: { uuid: data.saleUuid }, select: { id: true } }))?.id ?? null : null;
+  // The quotation it was made from. A laptop not yet updated sends no such field: leave the link as it is.
+  const quotationId = typeof data.quotationUuid === 'string'
+    ? (await tx.quotation.findUnique({ where: { uuid: data.quotationUuid }, select: { id: true } }))?.id ?? null
+    : data.quotationUuid === null ? null : undefined;
 
   const fields = {
     number: data.number,
@@ -519,6 +523,7 @@ async function ingestInvoice(tx: Tx, uuid: string, data: Record<string, any>, al
     vatTotal: data.vatTotal ?? 0,
     total: data.total ?? 0,
     saleId,
+    quotationId,
     deletedAt: data.deletedAt ? new Date(data.deletedAt) : null,
   };
 

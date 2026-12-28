@@ -36,7 +36,7 @@ class Missing extends Error {}
 
 const date = (v: unknown) => (v ? new Date(v as string) : null);
 
-type Table = 'branch' | 'user' | 'book' | 'customer' | 'supplier' | 'sale' | 'invoice' | 'goodsReceipt';
+type Table = 'branch' | 'user' | 'book' | 'customer' | 'supplier' | 'sale' | 'invoice' | 'quotation' | 'goodsReceipt';
 async function find(tx: Tx, table: Table, uuid: string | null | undefined): Promise<number | null> {
   if (!uuid) return null;
   return (await (tx as any)[table].findUnique({ where: { uuid }, select: { id: true } }))?.id ?? null;
@@ -138,6 +138,8 @@ async function applyRow(tx: Tx, entity: HistoryEntity, r: Json, since: string | 
       const id = await save({
         ...docTerms(r), ref: await freeRef(tx, 'invoice', r, mine), deliveryNoteNo: r.deliveryNoteNo,
         customerId: await need(tx, 'customer', r.customerUuid), branchId: await optional(tx, 'branch', r.branchUuid), saleId: await optional(tx, 'sale', r.saleUuid),
+        // The quotation may not be on this laptop (another branch's): then the invoice just names none.
+        ...('quotationUuid' in r ? { quotationId: await find(tx, 'quotation', r.quotationUuid) } : {}),
         dueDate: date(r.dueDate), deliveredAt: date(r.deliveredAt),
         receivedBy: r.receivedBy, receivedIdNo: r.receivedIdNo, receivedDesignation: r.receivedDesignation,
       }, made);

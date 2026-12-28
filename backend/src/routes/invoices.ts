@@ -7,7 +7,7 @@ import { asVatMode, type InvoiceStatus } from '../lib/enums.js';
 import { auditRequest, diff } from '../lib/audit.js';
 import { queueCustomer, queueCustomerEdit } from '../lib/customerSync.js';
 import { refuseCopy } from '../lib/copies.js';
-import { SYNC_ROLE, enqueueOutbox, queueInvoice, queueCustomerPayment } from '../lib/outbox.js';
+import { SYNC_ROLE, enqueueOutbox, queueInvoice, queueCustomerPayment, queueQuotation } from '../lib/outbox.js';
 import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries, seriesStem } from '../lib/docNumber.js';
 import { mergedProductProblem } from '../lib/mergedProducts.js';
 import { packPrice, packsByBook, sameUnit, withPackSizes } from '../lib/packs.js';
@@ -277,6 +277,30 @@ export function priceLines(items: LineInput[], vatMode: 'EXCLUSIVE' | 'INCLUSIVE
  * price, so the price the editor suggests is always accepted. Lines with no
  * catalogue product (a service, a delivery charge) move no stock and are not checked.
  */
+/**
+ * The lines a cashier's save must have price-checked. With the customer and price tier unchanged,
+ * a line that matches a saved one (same product, unit, pack and price, at no more than its saved
+ * quantity) was accepted before, or quoted, so it passes; each saved line covers one line only.
+ * Everything else, or every line when the customer or tier changes, is checked.
+ */
+type PricedLine = { bookId?: number | null; description: string; unit: string; packSize: number; unitPrice: unknown; quantity?: unknown };
+export function linesToPriceCheck(
+  lines: PricedLine[],
+  saved: Array<{ bookId: number | null; unit: string; packSize: number; unitPrice: unknown; quantity: unknown }>,
+  sameTerms: boolean,
+): PricedLine[] {
+  if (!sameTerms) return lines;
+  const free = [...saved];
+  return lines.filter((l) => {
+    const k = free.findIndex((s) =>
+      s.bookId === (l.bookId ?? null) && s.unit === l.unit && s.packSize === l.packSize
+      && Math.abs(Number(s.unitPrice) - Number(l.unitPrice)) < 0.005 && Number(l.quantity ?? Infinity) <= Number(s.quantity) + 1e-9);
+    if (k < 0) return true;
+    free.splice(k, 1);
+    return false;
+  });
+}
+
 export async function cashierPriceProblem(
   prisma: FastifyInstance['prisma'],
   branchId: number | null,
@@ -557,6 +581,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
       where: { id },
       include: {
         ...withItems,
+        quotation: { select: { id: true, ref: true, number: true, deletedAt: true } },
         payments: { where: { deletedAt: null }, orderBy: { paidAt: 'asc' }, select: { id: true, amount: true, paidAt: true, method: true, reference: true, note: true } },
       },
     });
@@ -673,7 +698,8 @@ export async function invoiceRoutes(app: FastifyInstance) {
 
     // Changing the lines or the tier must not take a cashier's invoice below the set price.
     if (req.user.role === 'CASHIER' && (body.items || body.priceTier)) {
-      const lines = items ?? before.items;
+      const sameTerms = (body.priceTier ?? before.priceTier) === before.priceTier && (body.customerId ?? before.customerId) === before.customerId;
+      const lines = linesToPriceCheck(items ?? before.items, before.items, sameTerms);
       const problem = await cashierPriceProblem(app.prisma, before.branchId, body.priceTier ?? before.priceTier, lines, await can(app.prisma, req.user, 'sale.belowPrice'));
       if (problem) return reply.code(400).send({ error: problem });
     }
@@ -909,6 +935,103 @@ export async function invoiceRoutes(app: FastifyInstance) {
       details: { number: created.number, customer: customer.name, fromRequest: request.number, lines: lines.length, unpriced: unpriced.length },
     });
     return reply.code(201).send({ invoice: created, unpriced });
+  });
+
+  /**
+   * Make a draft invoice from a quotation: same customer, branch, price tier, VAT and lines, at
+   * the prices quoted (not today's). The quotation is marked accepted and the invoice names it.
+   * A quotation that already has an invoice (not cancelled) gets that one back, not a second.
+   */
+  app.post('/from-quotation/:id', { preHandler: requireCapability('invoice.create') }, async (req, reply) => {
+    const param = (req.params as { id: string }).id;
+    const id = await idFromParam(param, (ref) => app.prisma.quotation.findUnique({ where: { ref }, select: { id: true } }));
+    if (id == null) return reply.code(404).send({ error: 'Quotation not found' });
+    if (refuseCopy(reply, id)) return reply;
+    const q = await app.prisma.quotation.findUnique({ where: { id }, include: { customer: true, items: { orderBy: { sortOrder: 'asc' } } } });
+    if (!q || q.deletedAt || !ownsBranchRecord(req, q.branchId)) return reply.code(404).send({ error: 'Quotation not found' });
+
+    const already = await app.prisma.invoice.findFirst({ where: { quotationId: id, deletedAt: null }, select: { id: true, ref: true, number: true } });
+    if (already) return reply.code(200).send({ invoice: already, existing: true, changed: [] });
+
+    if (q.status === 'DECLINED') return reply.code(409).send({ error: 'This quotation was declined. Change its status first if the customer has now accepted it.' });
+    if (q.items.length === 0) return reply.code(400).send({ error: 'This quotation has no items to invoice.' });
+    if (q.customer.deletedAt) return reply.code(400).send({ error: 'This quotation\'s customer has been removed. Make the invoice for a current customer instead.' });
+    const ids = [...new Set(q.items.map((i) => i.bookId).filter((x): x is number => x != null))];
+    if (ids.length) {
+      const live = await app.prisma.book.count({ where: { id: { in: ids }, deletedAt: null } });
+      if (live !== ids.length) return reply.code(400).send({ error: 'A product on this quotation is no longer in the catalogue. Edit the quotation, pick it again, then make the invoice.' });
+      const merged = await mergedProductProblem(app.prisma, ids);
+      if (merged) return reply.code(400).send({ error: merged });
+    }
+
+    // The quoted prices stand. Lines whose price for this tier has changed since are listed for the user to check.
+    const [books, shelf] = await Promise.all([
+      app.prisma.book.findMany({ where: { id: { in: ids } }, select: { id: true, unitPrice: true, priceWholesale: true, priceSchool: true } }),
+      q.branchId == null ? Promise.resolve([]) : app.prisma.stock.findMany({ where: { branchId: q.branchId, bookId: { in: ids } }, select: { bookId: true, price: true, priceWholesale: true, priceSchool: true } }),
+    ]);
+    const bookById = new Map(books.map((b) => [b.id, b]));
+    const shelfById = new Map(shelf.map((x) => [x.bookId, x]));
+    const priceNow = (bookId: number) => {
+      const b = bookById.get(bookId);
+      if (!b) return null;
+      const sh = shelfById.get(bookId);
+      const retail = Number(sh?.price ?? b.unitPrice);
+      if (q.priceTier === 'WHOLESALE') return Number(sh?.priceWholesale ?? b.priceWholesale ?? retail);
+      if (q.priceTier === 'SCHOOL') return Number(sh?.priceSchool ?? b.priceSchool ?? retail);
+      return retail;
+    };
+    const changed = q.items
+      .filter((i) => i.bookId != null && i.packSize === 1)
+      .filter((i) => { const now = priceNow(i.bookId!); return now != null && Math.abs(now - n(i.unitPrice)) >= 0.005; })
+      .map((i) => `${i.description} (quoted ${n(i.unitPrice).toFixed(2)}, now ${priceNow(i.bookId!)!.toFixed(2)})`);
+
+    const lines = q.items.map((i) => ({
+      bookId: i.bookId, description: i.description, unit: i.unit, packSize: i.packSize,
+      quantity: n(i.quantity), unitPrice: n(i.unitPrice), vatRate: n(i.vatRate),
+    }));
+    const vatMode = asVatMode(q.vatMode);
+    const priced = priceLines(lines, vatMode, q.chargeVat);
+
+    const created = await withFreshNumber(() => app.prisma.$transaction(async (tx) => {
+      // Checked again inside, so two quick presses cannot make two invoices.
+      const twin = await tx.invoice.findFirst({ where: { quotationId: id, deletedAt: null }, select: { id: true } });
+      if (twin) throw Object.assign(new Error('This quotation already has an invoice. Open it from the quotation.'), { statusCode: 409 });
+      const inv = await tx.invoice.create({
+        data: {
+          number: await nextNumber('INV', q.branchId),
+          ref: newRef(),
+          customerId: q.customerId,
+          branchId: q.branchId,
+          priceTier: q.priceTier,
+          chargeVat: q.chargeVat,
+          vatMode,
+          quotationId: id,
+          notes: [`From quotation ${q.number}`, q.notes].filter(Boolean).join('\n'),
+          subtotal: priced.subtotal,
+          vatTotal: priced.vatTotal,
+          total: priced.total,
+          createdById: req.user.id,
+          items: { create: priced.lines },
+        },
+        include: withItems,
+      });
+      if (q.status !== 'ACCEPTED') await tx.quotation.update({ where: { id }, data: { status: 'ACCEPTED' } });
+      return inv;
+    }));
+    // The quotation first, so the main system has it when the invoice naming it arrives.
+    await queueQuotation(app.prisma, id);
+    await queueInvoice(app.prisma, created.id);
+    await auditRequest(app.prisma, req, {
+      entity: 'invoice', entityId: created.id, branchId: created.branchId, action: 'CREATE',
+      details: { number: created.number, customer: q.customer.name, fromQuotation: q.number, lines: lines.length, total: n(created.total), pricesChangedSince: changed.length },
+    });
+    if (q.status !== 'ACCEPTED') {
+      await auditRequest(app.prisma, req, {
+        entity: 'quotation', entityId: id, branchId: q.branchId, action: 'UPDATE',
+        details: { number: q.number, status: { from: q.status, to: 'ACCEPTED' }, invoice: created.number },
+      });
+    }
+    return reply.code(201).send({ invoice: created, existing: false, changed });
   });
 
   /** Issue the invoice — it stops being a draft and gets a delivery note number. */

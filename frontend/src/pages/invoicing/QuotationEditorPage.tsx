@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Download, Plus, Save, Send, Trash2 } from 'lucide-react';
+import { ArrowLeft, Download, FileText, Plus, Save, Send, Trash2 } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
 import { COPY_NOTE, isCopy } from '../../lib/laptop';
 import { useApi } from '../../lib/useApi';
@@ -10,6 +10,7 @@ import { money, num, today } from '../../lib/format';
 import { useUnits } from '../../lib/units';
 import { buildQuotation, canShareFiles, deliverPdf, quotationInput, type PdfOutcome } from '../../lib/documents';
 import { quotationPath } from '../../lib/quotationLink';
+import { invoicePath } from '../../lib/invoiceLink';
 import type { Book, Customer, Quotation, QuotationStatus, Stock } from '../../types';
 import { BranchSelect } from '../../components/BranchSelect';
 import { Alert, Button, Card, FormField, Input, Loading, PageHeader, SectionTitle, Textarea } from '../../components/ui';
@@ -427,6 +428,28 @@ export default function QuotationEditorPage() {
     afterSave(saved, carry);
   };
 
+  /** Save any edits, then make a draft invoice from this quotation at its quoted prices and open it. */
+  const [invoicing, setInvoicing] = useState(false);
+  const makeInvoice = async () => {
+    if (!quotation) return;
+    setNotice(null);
+    setError(null);
+    setInvoicing(true);
+    try {
+      const saved = readOnly ? quotation : await persist(status);
+      if (!saved) return;
+      const res = await api.post<{ invoice: { id: number; ref?: string | null; number: string }; existing: boolean; changed: string[] }>(
+        `/api/invoices/from-quotation/${saved.ref ?? saved.id}`,
+      );
+      navigate(invoicePath(res.invoice), { state: res.existing ? {} : { fromQuotation: saved.number, changed: res.changed } });
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'Could not make the invoice.');
+    } finally {
+      setInvoicing(false);
+    }
+  };
+  const madeInvoice = quotation?.invoices?.[0];
+
   const shareNow = async () => {
     if (!pendingShare) return;
     const { blob, fileName, title, text } = pendingShare;
@@ -480,6 +503,15 @@ export default function QuotationEditorPage() {
             <Button variant="outline" onClick={() => navigate('/quotations')}>
               <ArrowLeft className="h-4 w-4" /> Back
             </Button>
+            {isEdit && quotation && !isCopy(quotation) && (madeInvoice ? (
+              <Button variant="outline" onClick={() => navigate(invoicePath(madeInvoice))} title="The invoice made from this quotation">
+                <FileText className="h-4 w-4" /> Open invoice {madeInvoice.number}
+              </Button>
+            ) : can('invoice.create') && status !== 'DECLINED' && quotation.status !== 'DECLINED' ? (
+              <Button variant={readOnly ? 'primary' : 'outline'} onClick={makeInvoice} loading={invoicing} disabled={saving} title="Save, then make a draft invoice with these items at the quoted prices">
+                <FileText className="h-4 w-4" /> Make invoice
+              </Button>
+            ) : null)}
             {readOnly && quotation && (
               <Button variant="outline" onClick={downloadSaved}>
                 <Download className="h-4 w-4" /> Download PDF

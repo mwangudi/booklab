@@ -7,7 +7,7 @@ import { asVatMode } from '../lib/enums.js';
 import { refuseCopy } from '../lib/copies.js';
 import { SYNC_ROLE, queueQuotation } from '../lib/outbox.js';
 import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries } from '../lib/docNumber.js';
-import { cashierPriceProblem, itemFields, kenyaYear, lineTotalFits, priceLines, withFreshNumber } from './invoices.js';
+import { cashierPriceProblem, itemFields, linesToPriceCheck, kenyaYear, lineTotalFits, priceLines, withFreshNumber } from './invoices.js';
 import { mergedProductProblem } from '../lib/mergedProducts.js';
 import { withPackSizes } from '../lib/packs.js';
 
@@ -70,6 +70,8 @@ export async function quotationRoutes(app: FastifyInstance) {
     customer: true,
     branch: { select: { id: true, name: true, location: true } },
     items: { orderBy: { sortOrder: 'asc' as const } },
+    // The invoice made from it (Make invoice), if any is still standing.
+    invoices: { where: { deletedAt: null }, select: { id: true, ref: true, number: true, status: true }, orderBy: { id: 'asc' as const }, take: 1 },
   };
 
   const quotationIdFrom = (param: string) =>
@@ -219,7 +221,8 @@ export async function quotationRoutes(app: FastifyInstance) {
       ? before.items.map((i) => ({ bookId: i.bookId, description: i.description, unit: i.unit, packSize: i.packSize, unitPrice: n(i.unitPrice) }))
       : null);
     if (toCheck && req.user.role === 'CASHIER') {
-      const problem = await cashierPriceProblem(app.prisma, branchId, priceTier, toCheck, await can(app.prisma, req.user, 'sale.belowPrice'));
+      const fresh = linesToPriceCheck(toCheck, before.items, priceTier === before.priceTier && (body.customerId ?? before.customerId) === before.customerId);
+      const problem = await cashierPriceProblem(app.prisma, branchId, priceTier, fresh, await can(app.prisma, req.user, 'sale.belowPrice'));
       if (problem) return reply.code(400).send({ error: problem });
     }
     const priced = source ? priceLines(source, vatMode, chargeVat) : null;

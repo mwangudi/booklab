@@ -1,6 +1,6 @@
 # Booklab how-to guide
 
-**Version 1.4, 24 December 2026**
+**Version 1.6, 28 December 2026**
 
 Step-by-step instructions for each job. Find the job in the list, then follow its number. The numbers in orange circles on the pictures match **(1)**, **(2)** and so on in the steps. Names and figures in the pictures are made up.
 
@@ -235,7 +235,18 @@ Who can: admin and managers. Cashiers with the **Add or edit customers** right.
 4. Press **Create quotation**.
 5. Press **Download PDF**, or **Send** on a phone to share it by WhatsApp or email.
 
-A quotation does not move stock. When the customer accepts, make an invoice (number 19) with the same items.
+A quotation does not move stock.
+
+### Turn an accepted quotation into an invoice
+
+1. Open the quotation and press **Make invoice**. Any changes on the page are saved first.
+2. A draft invoice opens with the same customer, branch, price tier, VAT and items, at the **prices quoted**. The quotation is marked **Accepted**.
+3. If a price has changed since the quotation, a yellow note lists it. The quoted price stays; change the line if today's price should apply.
+4. Check the invoice and press **Issue invoice** (number 19).
+
+Once it has an invoice, the quotation shows **Open invoice INV-…** instead, so one quotation never gets two invoices. The invoice shows **From quotation QTN-…** with a link back. A declined quotation cannot be turned into an invoice: change its status first.
+
+Make the invoice where the quotation was made: a quotation made on a branch laptop on that laptop, one made on the website on the website. The two cannot see each other's invoices.
 
 ## 19. Make an invoice
 
@@ -473,15 +484,17 @@ It counts till sales and delivered invoices, after discounts, and leaves out voi
 Who can: admin only, on www.booklabbookshop.co.ke. A laptop holds only part of the records, so it does not show one.
 
 1. Open **Reports → Balance sheet**. It shows the business as at now.
-2. To see an earlier day, choose a date under **As at the end of**, or press **End of last week**, **End of last month**, **End of last quarter** or **End of last year**. **Today** goes back to now. Stock on an earlier day is valued at today's cost prices.
-3. Read the three cards at the top: **Total assets**, **Total liabilities** and **Equity (net worth)**, which is assets less liabilities.
+2. To see an earlier day, choose a date under **As at the end of (1)**, or press a quick button **(2)**: **End of last week**, **End of last month**, **End of last quarter** or **End of last year**. **Today** goes back to now.
+3. Read the three cards at the top **(3)**: **Total assets**, **Total liabilities** and **Equity (net worth)**, which is assets less liabilities.
 4. Read the statement below them:
-   - **Stock at cost**: every branch's stock at what it cost. The table at the bottom splits it by branch.
+   - **Stock at cost**: every branch's stock at what it cost. The table at the bottom splits it by branch. On an earlier day it is the stock held that day, at today's cost prices.
    - **Customers owe us**: opening balances plus what is left on invoices already delivered, less payments not tied to an invoice.
    - **Cash, M-Pesa and bank**: till sales and customer payments, less expenses and supplier payments. **How cash is worked out** shows each part.
    - **We owe suppliers**: opening balances plus posted deliveries, less payments.
    - **Customers paid in advance**: money paid on invoices not delivered yet, or more than a customer owed.
-5. Press **CSV** for Excel or **PDF** to print or send. The file is named with the day.
+5. Press **CSV (4)** for Excel or **PDF** to print or send. The file is named with the day.
+
+![Balance sheet as at the end of last month](how-to/balance-sheet.png)
 
 Booklab has no opening cash figure and does not record bank deposits, loans, equipment, money the owner puts in or takes out, or VAT paid to KRA. All of these land in **Capital and other**, so read that line with care.
 

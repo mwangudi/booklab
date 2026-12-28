@@ -78,9 +78,9 @@ async function read(db: PrismaClient, entity: HistoryEntity, page: { where: obje
       return (await db.quotation.findMany({ ...page, include: { branch: uuid, customer: uuid, items: lines } })).map((r) =>
         flat(r, { branch: r.branch, customer: r.customer }));
     case 'invoice': {
-      const rows = await db.invoice.findMany({ ...page, include: { branch: uuid, customer: uuid, items: lines } });
+      const rows = await db.invoice.findMany({ ...page, include: { branch: uuid, customer: uuid, quotation: uuid, items: lines } });
       const sale = await saleUuids(rows.map((r) => r.saleId));
-      return rows.map((r) => flat(r, { branch: r.branch, customer: r.customer, sale: sale(r.saleId) }));
+      return rows.map((r) => flat(r, { branch: r.branch, customer: r.customer, sale: sale(r.saleId), quotation: r.quotation }));
     }
     case 'goodsReceipt':
       return (await db.goodsReceipt.findMany({ ...page, include: { branch: uuid, supplier: uuid, items: lines } })).map((r) =>

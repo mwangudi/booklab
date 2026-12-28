@@ -1,6 +1,6 @@
 # Booklab staff guide
 
-**Version 1.4, 24 December 2026**
+**Version 1.6, 28 December 2026**
 
 How to use Booklab day to day. Sign in at **www.booklabbookshop.co.ke/login** with your own username and password.
 
@@ -49,7 +49,7 @@ Open **Sales** and choose the sale.
 
 ## Quotations, invoices and payments
 
-- **Quotation:** a price offer. It does not move stock. VAT is off unless you tick it.
+- **Quotation:** a price offer. It does not move stock. VAT is off unless you tick it. When the customer accepts, press **Make invoice** on it: the invoice keeps the quoted prices. Do it where the quotation was made (laptop or website).
 - **Invoice:** saved as a draft, then issued, then delivered. Stock goes down on delivery.
 - **Adding an item twice:** pick the product again and it joins the line already there. If that line is by the bundle or dozen, one more bundle or dozen is added; press the button under the line if you meant single pieces.
 - **Payment:** open the invoice and press **Record payment**. Type what was received; the invoice shows what is still owed.
@@ -93,11 +93,14 @@ It works from the next time that person opens or refreshes the app with internet
 - Look through **Administration → Audit log** for voids, discounts, price changes and "below set price" sales. One marked `withoutPermission` was sold offline, and the person signed in when it was sent does not have the right: ask about it.
 - On the **Dashboard**, follow up unpaid invoices and drafts that were never issued.
 - Open **Reports → Best sellers** and re-order any best seller that is running out.
+- At each month's end, open **Reports → Balance sheet**, press **End of last month** and keep the PDF.
 
 ## What changed
 
 | Version | Date | Changes |
 |---|---|---|
+| 1.6 | 28 Dec 2026 | **Make invoice** on a quotation: a draft invoice with the same items at the quoted prices |
+| 1.5 | 25 Dec 2026 | Admins: **Reports → Balance sheet**, as at today or the end of any earlier day. Download as CSV or PDF |
 | 1.4 | 24 Dec 2026 | **Reports → Best sellers**, with a top-5 card on the Dashboard. Download as CSV or PDF |
 | 1.3 | 22 Dec 2026 | Product buttons on a laptop open the website: New product, Edit, Edit in grid |
 | 1.2 | 20 Dec 2026 | Branch laptops show their branch's website sales. Transfers and new suppliers: on the website, not on a branch laptop |

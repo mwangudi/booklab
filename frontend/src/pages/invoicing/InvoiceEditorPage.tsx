@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Plus, Receipt, Save, Trash2, Truck, Wallet } from 'lucide-react';
 import { api, ApiError } from '../../lib/api';
 import { COPY_NOTE, isCopy, saleNo } from '../../lib/laptop';
@@ -18,6 +18,7 @@ import { Select2 } from '../../components/Select2';
 import { LinePackNote } from '../../components/LinePackNote';
 import { lineUnitOptions, packOf, unitPriceOf } from '../../lib/packs';
 import { invoicePath } from '../../lib/invoiceLink';
+import { quotationPath } from '../../lib/quotationLink';
 import { RecordPaymentModal, type PayableInvoice } from '../../components/RecordPaymentModal';
 
 interface Line {
@@ -55,7 +56,11 @@ export default function InvoiceEditorPage() {
   const isEdit = !!id && id !== 'new';
   const navigate = useNavigate();
   // Set when this draft was just made from a website request.
-  const unpriced = ((useLocation().state as { unpriced?: string[] } | null)?.unpriced) ?? [];
+  const carriedState = useLocation().state as { unpriced?: string[]; fromQuotation?: string; changed?: string[] } | null;
+  const unpriced = carriedState?.unpriced ?? [];
+  // Set when this invoice was just made from a quotation (Make invoice).
+  const fromQuotation = carriedState?.fromQuotation ?? null;
+  const changedSinceQuote = carriedState?.changed ?? [];
   const can = useCan();
 
   const { data: invoice, loading, refresh } = useApi<Invoice>(isEdit ? `/api/invoices/${id}` : null, [id]);
@@ -549,6 +554,25 @@ export default function InvoiceEditorPage() {
             ? 'This invoice is delivered, so saving would book them out now: receive the stock first or lower the quantity.'
             : 'You can still save and issue the invoice; the stock must be received before it is delivered.'}
         </Alert>
+      )}
+      {fromQuotation && invoice?.status === 'DRAFT' && (
+        <Alert tone={changedSinceQuote.length ? 'amber' : 'blue'}>
+          Made from quotation {fromQuotation} at the quoted prices. Check it, then issue it.
+          {changedSinceQuote.length > 0 && (
+            <>
+              {' '}These prices have changed since the quotation: {changedSinceQuote.join('; ')}. The quoted price is kept; change a line if
+              you want today's price.
+            </>
+          )}
+        </Alert>
+      )}
+      {invoice?.quotation && !invoice.quotation.deletedAt && !fromQuotation && (
+        <p className="text-sm text-muted-foreground -mt-2">
+          From quotation{' '}
+          <Link className="text-primary underline" to={quotationPath(invoice.quotation)}>
+            {invoice.quotation.number}
+          </Link>
+        </p>
       )}
       {unpriced.length > 0 && invoice?.status === 'DRAFT' && (
         <Alert tone="amber">

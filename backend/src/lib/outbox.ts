@@ -82,6 +82,7 @@ export async function queueInvoice(tx: Tx, invoiceId: number): Promise<void> {
   });
   if (!inv) return;
   const sale = inv.saleId ? await tx.sale.findUnique({ where: { id: inv.saleId }, select: { uuid: true } }) : null;
+  const quotation = inv.quotationId ? await tx.quotation.findUnique({ where: { id: inv.quotationId }, select: { uuid: true } }) : null;
   await enqueueOutbox(tx, 'invoice', inv.uuid, {
     number: inv.number,
     ref: inv.ref,
@@ -103,6 +104,7 @@ export async function queueInvoice(tx: Tx, invoiceId: number): Promise<void> {
     vatTotal: Number(inv.vatTotal),
     total: Number(inv.total),
     saleUuid: sale?.uuid ?? null,
+    quotationUuid: quotation?.uuid ?? null,
     createdAt: inv.createdAt,
     deletedAt: inv.deletedAt,
     items: inv.items.map((i) => ({

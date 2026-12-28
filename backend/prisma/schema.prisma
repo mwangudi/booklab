@@ -617,18 +617,22 @@ model Invoice {
   total               Decimal       @default(0) @db.Decimal(12, 2)
   /// Set once delivery is confirmed and the goods are booked out as a sale.
   saleId              Int?
+  /// The quotation this invoice was made from, if any (Make invoice on a quotation).
+  quotationId         Int?
   createdById         Int?
   createdAt           DateTime      @default(now())
   updatedAt           DateTime      @updatedAt
   deletedAt           DateTime?
   customer            Customer      @relation(fields: [customerId], references: [id])
   branch              Branch?       @relation(fields: [branchId], references: [id])
+  quotation           Quotation?    @relation(fields: [quotationId], references: [id])
   items               InvoiceItem[]
   payments            CustomerPayment[]
 
   @@index([customerId, issueDate])
   @@index([status])
   @@index([deletedAt])
+  @@index([quotationId])
 }
 
 /// A line on an invoice. `description` and `unit` are snapshots so a printed
@@ -691,6 +695,7 @@ model Quotation {
   customer    Customer        @relation(fields: [customerId], references: [id])
   branch      Branch?         @relation(fields: [branchId], references: [id])
   items       QuotationItem[]
+  invoices    Invoice[]
 
   @@index([customerId, issueDate])
   @@index([status])

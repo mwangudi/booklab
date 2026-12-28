@@ -232,6 +232,8 @@ export interface Invoice {
   paid?: number;
   /** Still owed: nothing on a draft or a cancelled invoice. */
   balance?: number;
+  /** The quotation it was made from, if any. */
+  quotation?: { id: number; ref?: string | null; number: string; deletedAt?: string | null } | null;
   payments?: Array<{ id: number; amount: Money; paidAt: string; method: string; reference: string | null; note: string | null }>;
 }
 
@@ -259,6 +261,8 @@ export interface Quotation {
   customer?: Customer;
   branch?: { id?: number; name: string; location?: string } | null;
   items?: InvoiceItem[];
+  /** The invoice made from it (Make invoice), if one is standing. */
+  invoices?: Array<{ id: number; ref?: string | null; number: string; status: InvoiceStatus }>;
   _count?: { items: number };
 }
 
