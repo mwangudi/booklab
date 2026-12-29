@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { roundCatalogue, settleTiers } from '../lib/priceRounding.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { authGuard, requireRole, branchScope, enforceWriteBranch, isAdmin } from '../middleware/authGuard.js';
@@ -658,7 +659,13 @@ export async function stockRoutes(app: FastifyInstance) {
       const shelf = branchId == null ? [] : await tx.stock.findMany({ where: { branchId, bookId: { in: ids } } });
       const shelfByBook = new Map(shelf.map((s) => [s.bookId, s]));
 
-      for (const row of body.rows) {
+      for (const sent of body.rows) {
+        // Round the prices now (see lib/priceRounding.ts) so the change check and the audit trail
+        // use what is stored. A tier is capped by the retail price it sits under: the row's own,
+        // else the branch price, else the catalogue's. Cost is not rounded.
+        const bk = bookById.get(sent.bookId);
+        const shelfPrice = catalogue || sent.price === null ? null : shelfByBook.get(sent.bookId)?.price;
+        const row = bk ? roundCatalogue('Stock', sent, { retail: Number(shelfPrice ?? bk.unitPrice) }) : sent;
         let touched = false;
         // The name lives on the product itself, whichever branch the grid is showing.
         const book = bookById.get(row.bookId)!;
@@ -679,6 +686,8 @@ export async function stockRoutes(app: FastifyInstance) {
           if (row.priceSchool !== undefined && !same(row.priceSchool, b.priceSchool)) patch.priceSchool = row.priceSchool;
           const costChanges = row.costPrice != null && !same(row.costPrice, b.costPrice);
           if (costChanges) patch.costPrice = row.costPrice!;
+          // A tier that sat under the old retail price follows a lower one down (lib/priceRounding.ts).
+          if ('unitPrice' in patch) settleTiers(patch, b, Number(b.unitPrice), patch.unitPrice);
           if (Object.keys(patch).length) {
             await tx.book.update({ where: { id: b.id }, data: patch });
             await writeAudit(tx, {
@@ -706,6 +715,10 @@ export async function stockRoutes(app: FastifyInstance) {
           if (row.priceSchool !== undefined && !same(row.priceSchool, existing?.priceSchool)) patch.priceSchool = row.priceSchool;
           const costChanges = row.costPrice !== undefined && !same(row.costPrice, existing?.costPrice);
           if (costChanges) patch.costPrice = row.costPrice ?? null;
+          if ('price' in patch && existing) {
+            const cat = Number(bookById.get(row.bookId)!.unitPrice);
+            settleTiers(patch, existing, existing.price != null ? Number(existing.price) : cat, patch.price ?? cat);
+          }
           const before = existing?.quantity ?? 0;
           const qtyChanges = row.quantity !== undefined && row.quantity !== before;
           const adds = row.add ?? 0;

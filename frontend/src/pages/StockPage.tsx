@@ -516,7 +516,7 @@ export default function StockPage() {
             {error && <Alert tone="red">{error}</Alert>}
             <FormField
               label="Selling price at this branch (KES)"
-              hint={`Catalogue price is ${money(priceRow.book.unitPrice)}. Leave blank to use the catalogue price.`}
+              hint={`Catalogue price is ${money(priceRow.book.unitPrice)}. Leave blank to use the catalogue price. Rounds up to the next 5 shillings when saved.`}
             >
               <Input
                 type="number"

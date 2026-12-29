@@ -3,6 +3,18 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-29 (version 1.7) — Round prices
+
+- Catalogue prices are whole round figures: a **retail** price rounds up to the next **5 shillings**,
+  a **wholesale** or **school** price up to the next **10**, but never above retail: a tier price at
+  or below retail that would round past it takes the retail figure (264.48 for both → 265 and 265;
+  retail 300, school 281 → school 290). This
+  covers product prices, pack prices and branch prices, whichever screen or upload saves them; the
+  product form shows what a typed price will be saved as. Cost prices and documents already written
+  are not changed.
+- Existing prices were rounded once with `backend/scripts/round-prices.mjs` (list of changes kept;
+  one `ROUND_PRICES` entry in the audit trail). Laptops get the new prices on their next sync.
+
 ## 2026-12-28 (version 1.6) — Make an invoice from a quotation
 
 - A quotation has a **Make invoice** button. It saves the quotation, then makes a draft invoice with

@@ -1,6 +1,6 @@
 # Booklab how-to guide
 
-**Version 1.6, 28 December 2026**
+**Version 1.7, 29 December 2026**
 
 Step-by-step instructions for each job. Find the job in the list, then follow its number. The numbers in orange circles on the pictures match **(1)**, **(2)** and so on in the steps. Names and figures in the pictures are made up.
 
@@ -319,7 +319,7 @@ Who can: admin and managers. Cashiers with the **Add or edit products** right.
 2. Open **Catalogue & Stock → Products** and press **New product (3)**.
 3. Type the name and choose the category. The code fills in by itself.
 4. Set the VAT rate: printed books are usually 0, stationery 16.
-5. Type the cost and retail price. Leave wholesale and school blank to charge the retail price.
+5. Type the cost and retail price. Leave wholesale and school blank to charge the retail price. Prices round up when saved: retail to the next 5 shillings, wholesale and school to the next 10 but never above the retail price (264.48 for both is saved as 265 retail and 265 school; school 281 under retail 300 is saved as 290).
 6. Press **Create product**, then add its stock (number 9).
 
 ![Products](how-to/products.png)

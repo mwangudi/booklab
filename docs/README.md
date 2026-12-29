@@ -1,6 +1,6 @@
 # Booklab documentation
 
-**Current version: 1.6 (28 December 2026).**
+**Current version: 1.7 (29 December 2026).**
 
 ## Which document to read
 
@@ -21,6 +21,7 @@
 | Version | Date | What it covers |
 |---|---|---|
 | 1.6 | 28 December 2026 | Make invoice on a quotation: a draft invoice with the same items at the quoted prices |
+| 1.7 | 29 December 2026 | Prices round up: retail to the next 5 shillings, wholesale and school to the next 10 but never above retail |
 | 1.5 | 25 December 2026 | Balance sheet report for admins, as at today or the end of any earlier day. Profit & Loss PDF amounts in a neat right-hand column |
 | 1.4 | 24 December 2026 | Best sellers report and the dashboard's best-sellers card. Report PDFs put number headings on the right |
 | 1.3 | 22 December 2026 | On a laptop, product buttons marked "on website" open the same page on the website |

@@ -8,6 +8,7 @@ import fastifyStatic from '@fastify/static';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { PrismaClient } from '@prisma/client';
+import { installPriceRounding } from './lib/priceRounding.js';
 import { ZodError } from 'zod';
 
 import { authRoutes } from './routes/auth.js';
@@ -56,6 +57,7 @@ if ((jwtSecret.length < 32 || /change[-_ ]?me/i.test(jwtSecret)) && process.env.
 // login rate limit and write any IP it liked into the audit trail.
 const app = Fastify({ logger: true, trustProxy: '127.0.0.1' });
 const prisma = new PrismaClient();
+installPriceRounding(prisma);
 
 await app.register(cors, {
   origin: (process.env.CORS_ORIGIN ?? 'http://localhost:5173').split(','),
