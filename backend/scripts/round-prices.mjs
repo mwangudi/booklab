@@ -1,6 +1,6 @@
-// Round every catalogue price with cents up, once (PM, December 2026): retail and wholesale to
-// the next 10 shillings, school to the next shilling (264.48 → 270 / 270 / 265). Whole-shilling
-// prices are not touched (412 stays 412).
+// Round catalogue prices once to the PM's rules (December 2026): retail and wholesale with cents up
+// to the next 10 shillings (264.48 → 270; whole prices like 412 not touched); every school price up
+// to the next 100 (264.48 → 300, 412 → 500).
 //
 // Rounds products (archived ones too), their pack prices and branch price overrides. Cost
 // prices and documents already written are left alone. From now on the server rounds every
@@ -22,10 +22,10 @@ const GO = go === 'GO';
 const db = new PrismaClient();
 
 // The same rule as src/lib/priceRounding.ts.
-const roundUp = (v, step) => {
+const roundUp = (v, step, centsOnly) => {
   if (v == null || !(v > 0)) return v;
   const cents = Math.round(v * 100);
-  return cents % 100 === 0 ? cents / 100 : Math.ceil(cents / (step * 100)) * step;
+  return centsOnly && cents % 100 === 0 ? cents / 100 : Math.ceil(cents / (step * 100)) * step;
 };
 const n = (v) => (v == null ? null : Number(v));
 
@@ -43,9 +43,9 @@ const plan = { Book: [], ProductPack: [], Stock: [] };
 
 function consider(model, label, row, book, place, retailField) {
   const data = {};
-  for (const [f, field, step] of [['retail', retailField, 10], ['wholesale', 'priceWholesale', 10], ['school', 'priceSchool', 1]]) {
+  for (const [f, field, step, centsOnly] of [['retail', retailField, 10, true], ['wholesale', 'priceWholesale', 10, true], ['school', 'priceSchool', 100, false]]) {
     const a = n(row[field]);
-    const b = roundUp(a, step);
+    const b = roundUp(a, step, centsOnly);
     if (a != null && a !== b) { data[field] = b; csv.push([label, book.sku, book.title, place, f, a.toFixed(2), b.toFixed(2)]); }
   }
   if (Object.keys(data).length) plan[model].push({ id: row.id, bookId: book.id, data });
@@ -67,7 +67,7 @@ await db.$transaction(async (tx) => {
   for (const x of plan.ProductPack) await tx.productPack.update({ where: { id: x.id }, data: x.data });
   for (const x of plan.Stock) await tx.stock.update({ where: { id: x.id }, data: x.data });
   if (ids.length) await tx.book.updateMany({ where: { id: { in: ids } }, data: { updatedAt: now } });
-  await tx.auditLog.create({ data: { entity: 'book', action: 'ROUND_PRICES', details: JSON.stringify({ rule: 'prices with cents: retail and wholesale up to the next 10, school up to the next shilling', ...counts }) } });
+  await tx.auditLog.create({ data: { entity: 'book', action: 'ROUND_PRICES', details: JSON.stringify({ rule: 'retail and wholesale with cents up to the next 10; every school price up to the next 100', ...counts }) } });
 }, { timeout: 600_000, maxWait: 20_000 });
 // A laptop that pulled while the transaction ran may have moved its cursor past the first
 // updatedAt without seeing the new prices: mark the same products changed once more, after commit.

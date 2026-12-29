@@ -1,28 +1,35 @@
 import type { PrismaClient } from '@prisma/client';
 
 /**
- * Catalogue prices have no cents (PM, December 2026). A price with cents rounds UP: retail and
- * wholesale to the next 10 shillings, school to the next shilling (264.48 → retail 270,
- * wholesale 270, school 265). A whole-shilling price is never changed (412 stays 412).
+ * Catalogue price rules (PM, December 2026):
+ * - retail and wholesale: a price with cents rounds UP to the next 10 shillings (264.48 → 270);
+ *   a whole-shilling price is never changed (412 stays 412);
+ * - school: every price rounds UP to the next 100 shillings (264.48 → 300, 412 → 500, 15 → 100);
+ *   one already on a hundred stays.
  *
  * Only the catalogue is rounded: a product's own prices, its pack prices and a branch's price
  * overrides. Document lines (quotations, invoices, sales) keep whatever price was agreed, and
  * cost prices are never touched.
  */
 
-/** A price with cents up to the next `step` shillings; a whole-shilling price as it is. Worked in cents. */
-export function roundCents(value: number, step: number): number {
+/** How one price field rounds: up to the next `step` shillings, only when it has cents or always. */
+export type Rule = { step: number; centsOnly: boolean };
+export const RETAIL_RULE: Rule = { step: 10, centsOnly: true };
+export const SCHOOL_RULE: Rule = { step: 100, centsOnly: false };
+
+/** One price under a rule. Worked in cents, so 270.00 stays 270 and 300.00 stays 300. */
+export function roundPrice(value: number, rule: Rule): number {
   if (!Number.isFinite(value) || value <= 0) return value;
   const cents = Math.round(value * 100);
-  if (cents % 100 === 0) return cents / 100;
-  return Math.ceil(cents / (step * 100)) * step;
+  if (rule.centsOnly && cents % 100 === 0) return cents / 100;
+  return Math.ceil(cents / (rule.step * 100)) * rule.step;
 }
 
-/** Price fields per model and the step a price with cents rounds up to. */
-const PRICE_FIELDS: Record<string, Record<string, number>> = {
-  Book: { unitPrice: 10, priceWholesale: 10, priceSchool: 1 },
-  ProductPack: { price: 10, priceWholesale: 10, priceSchool: 1 },
-  Stock: { price: 10, priceWholesale: 10, priceSchool: 1 },
+/** Price fields per model and the rule each follows. */
+const PRICE_FIELDS: Record<string, Record<string, Rule>> = {
+  Book: { unitPrice: RETAIL_RULE, priceWholesale: RETAIL_RULE, priceSchool: SCHOOL_RULE },
+  ProductPack: { price: RETAIL_RULE, priceWholesale: RETAIL_RULE, priceSchool: SCHOOL_RULE },
+  Stock: { price: RETAIL_RULE, priceWholesale: RETAIL_RULE, priceSchool: SCHOOL_RULE },
 };
 
 /** Relations a write may reach another priced model through. */
@@ -34,12 +41,12 @@ type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
 
 /** One price value as Prisma takes it: a number, a numeric string, a Decimal, or { set }. */
-function roundValue(v: unknown, step: number): unknown {
+function roundValue(v: unknown, rule: Rule): unknown {
   if (v == null) return v;
-  if (isObj(v) && 'set' in v) return { ...v, set: roundValue(v.set, step) };
+  if (isObj(v) && 'set' in v) return { ...v, set: roundValue(v.set, rule) };
   const n = typeof v === 'number' ? v : Number(String(v));
   if (!Number.isFinite(n)) return v;
-  const r = roundCents(n, step);
+  const r = roundPrice(n, rule);
   return r === n ? v : r;
 }
 

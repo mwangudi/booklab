@@ -3,20 +3,21 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
-## 2026-12-29 (version 1.7) — No cents in prices
+## 2026-12-29 (version 1.7) — Price rounding rules
 
-- A catalogue price with cents rounds **up** when saved: **retail** and **wholesale** to the next
-  **10 shillings**, **school** to the next **shilling** (264.48 → retail 270, wholesale 270,
-  school 265). A whole-shilling price is never changed (412 stays 412). This covers product
-  prices, pack prices and branch prices, whichever screen or upload saves them; the product form
-  shows what a price with cents will be saved as. Cost prices and documents already written are
-  not changed.
-- Existing prices with cents were rounded once with `backend/scripts/round-prices.mjs` (list of
-  changes kept; one `ROUND_PRICES` entry in the audit trail). Laptops get the new prices on their
-  next sync.
-- Earlier the same day a first version also rounded whole-shilling prices (retail to the next 5,
-  wholesale and school to the next 10). It was undone with `backend/scripts/undo-round-to-5.mjs`
-  before the rounding above: every price it changed went back to exactly what it was.
+- **Retail** and **wholesale**: a price with cents rounds **up** to the next **10 shillings** when
+  saved (264.48 → 270); a whole-shilling price is never changed (412 stays 412).
+- **School**: every price rounds **up** to the next **100 shillings** (264.48 → 300, 412 → 500,
+  15 → 100); one already on a hundred stays.
+- This covers product prices, pack prices and branch prices, whichever screen or upload saves
+  them; the product form shows what a price will be saved as. Cost prices and documents already
+  written are not changed.
+- Existing prices were rounded with `backend/scripts/round-prices.mjs` (lists of changes kept;
+  `ROUND_PRICES` entries in the audit trail). Laptops get the new prices on their next sync.
+- Earlier the same day a first version also rounded whole retail and wholesale prices (retail to
+  the next 5, wholesale and school to the next 10). It was undone with
+  `backend/scripts/undo-round-to-5.mjs`: every price it changed went back to exactly what it was.
+  School prices then went to the next shilling, and later the same day to the next 100.
 
 ## 2026-12-28 (version 1.6) — Make an invoice from a quotation
 

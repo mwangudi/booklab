@@ -100,7 +100,7 @@ It works from the next time that person opens or refreshes the app with internet
 | Version | Date | Changes |
 |---|---|---|
 | 1.6 | 28 Dec 2026 | **Make invoice** on a quotation: a draft invoice with the same items at the quoted prices |
-| 1.7 | 29 Dec 2026 | **No cents** in prices: retail and wholesale with cents round up to the next 10, school to the next shilling; whole prices stay as typed |
+| 1.7 | 29 Dec 2026 | **Price rounding**: retail and wholesale with cents up to the next 10 (whole prices stay as typed); every **school** price up to the next 100 |
 | 1.5 | 25 Dec 2026 | Admins: **Reports → Balance sheet**, as at today or the end of any earlier day. Download as CSV or PDF |
 | 1.4 | 24 Dec 2026 | **Reports → Best sellers**, with a top-5 card on the Dashboard. Download as CSV or PDF |
 | 1.3 | 22 Dec 2026 | Product buttons on a laptop open the website: New product, Edit, Edit in grid |

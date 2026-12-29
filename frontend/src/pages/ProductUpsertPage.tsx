@@ -35,16 +35,17 @@ interface SkuSeries {
 
 /** Where the known series came from; any other series shows its prefix only. */
 /**
- * Catalogue prices have no cents: a price with cents rounds up on save, retail and wholesale to
- * the next 10, school to the next shilling (the server's lib/priceRounding.ts).
+ * Prices round up on save (the server's lib/priceRounding.ts): retail and wholesale with cents to
+ * the next 10 shillings; every school price to the next 100.
  */
-function roundHint(value: string, step: number): string | undefined {
+function roundHint(value: string, step: number, centsOnly: boolean): string | undefined {
   const n = Number(value);
   if (!value || !Number.isFinite(n) || n <= 0) return undefined;
   const cents = Math.round(n * 100);
-  if (cents % 100 === 0) return undefined;
+  if (centsOnly && cents % 100 === 0) return undefined;
   const r = Math.ceil(cents / (step * 100)) * step;
-  return `Will be saved as ${r} (cents round up to the next ${step === 1 ? 'shilling' : `${step} shillings`}).`;
+  if (r * 100 === cents) return undefined;
+  return centsOnly ? `Will be saved as ${r} (cents round up to the next ${step}).` : `Will be saved as ${r} (school prices round up to the next ${step}).`;
 }
 
 const SERIES_NAMES: Record<string, string> = {
@@ -410,13 +411,13 @@ export default function ProductUpsertPage() {
               <FormField label="Cost price (KES) *" hint="What you pay the supplier — used for profit/COGS.">
                 <Input type="number" min="0" step="0.01" value={form.costPrice} onChange={(e) => set('costPrice', e.target.value)} disabled={lockPrices} placeholder="0" className="font-mono" />
               </FormField>
-              <FormField label="Retail price (KES) *" hint={roundHint(form.unitPrice, 10) ?? 'Default walk-in selling price.'}>
+              <FormField label="Retail price (KES) *" hint={roundHint(form.unitPrice, 10, true) ?? 'Default walk-in selling price.'}>
                 <Input type="number" min="0" step="0.01" value={form.unitPrice} onChange={(e) => set('unitPrice', e.target.value)} disabled={lockPrices} placeholder="0" className="font-mono" />
               </FormField>
-              <FormField label="Wholesale price (KES)" hint={roundHint(form.priceWholesale, 10)}>
+              <FormField label="Wholesale price (KES)" hint={roundHint(form.priceWholesale, 10, true)}>
                 <Input type="number" min="0" step="0.01" value={form.priceWholesale} onChange={(e) => set('priceWholesale', e.target.value)} disabled={lockPrices} placeholder={form.unitPrice || '0'} className="font-mono" />
               </FormField>
-              <FormField label="School price (KES)" hint={roundHint(form.priceSchool, 1)}>
+              <FormField label="School price (KES)" hint={roundHint(form.priceSchool, 100, false) ?? 'Rounds up to the next 100 shillings.'}>
                 <Input type="number" min="0" step="0.01" value={form.priceSchool} onChange={(e) => set('priceSchool', e.target.value)} disabled={lockPrices} placeholder={form.unitPrice || '0'} className="font-mono" />
               </FormField>
             </div>
