@@ -1,6 +1,7 @@
-// Round catalogue prices once to the PM's rules (December 2026): retail and wholesale with cents up
-// to the next 10 shillings (264.48 → 270; whole prices like 412 not touched); every school price up
-// to the next 100 (264.48 → 300, 412 → 500).
+// Round catalogue prices once to the PM's rules (December 2026), as src/lib/priceRounding.ts does:
+// - retail and wholesale with cents up to the next 10 shillings (264.48 → 270; 412 not touched);
+// - school, textbooks and story books: every price up to the next 100 (264.48 → 300, 412 → 500);
+// - school, other products: with cents up to the next shilling (264.48 → 265; 412 not touched).
 //
 // Rounds products (archived ones too), their pack prices and branch price overrides. Cost
 // prices and documents already written are left alone. From now on the server rounds every
@@ -29,7 +30,9 @@ const roundUp = (v, step, centsOnly) => {
 };
 const n = (v) => (v == null ? null : Number(v));
 
-const books = await db.book.findMany({ select: { id: true, sku: true, title: true, unitPrice: true, priceWholesale: true, priceSchool: true } });
+const books = await db.book.findMany({ select: { id: true, sku: true, title: true, category: true, unitPrice: true, priceWholesale: true, priceSchool: true } });
+// Textbooks and story books, however the category is spelt (as standardCategory in src/lib/productCategories.ts).
+const schoolBook = (c) => ['textbook', 'storybook'].includes(String(c ?? '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '').replace(/s$/, ''));
 const packs = await db.productPack.findMany({ select: { id: true, bookId: true, unit: true, price: true, priceWholesale: true, priceSchool: true } });
 const stock = await db.stock.findMany({
   where: { OR: [{ price: { not: null } }, { priceWholesale: { not: null } }, { priceSchool: { not: null } }] },
@@ -43,7 +46,8 @@ const plan = { Book: [], ProductPack: [], Stock: [] };
 
 function consider(model, label, row, book, place, retailField) {
   const data = {};
-  for (const [f, field, step, centsOnly] of [['retail', retailField, 10, true], ['wholesale', 'priceWholesale', 10, true], ['school', 'priceSchool', 100, false]]) {
+  const sb = schoolBook(book.category);
+  for (const [f, field, step, centsOnly] of [['retail', retailField, 10, true], ['wholesale', 'priceWholesale', 10, true], ['school', 'priceSchool', sb ? 100 : 1, !sb]]) {
     const a = n(row[field]);
     const b = roundUp(a, step, centsOnly);
     if (a != null && a !== b) { data[field] = b; csv.push([label, book.sku, book.title, place, f, a.toFixed(2), b.toFixed(2)]); }
@@ -67,7 +71,7 @@ await db.$transaction(async (tx) => {
   for (const x of plan.ProductPack) await tx.productPack.update({ where: { id: x.id }, data: x.data });
   for (const x of plan.Stock) await tx.stock.update({ where: { id: x.id }, data: x.data });
   if (ids.length) await tx.book.updateMany({ where: { id: { in: ids } }, data: { updatedAt: now } });
-  await tx.auditLog.create({ data: { entity: 'book', action: 'ROUND_PRICES', details: JSON.stringify({ rule: 'retail and wholesale with cents up to the next 10; every school price up to the next 100', ...counts }) } });
+  await tx.auditLog.create({ data: { entity: 'book', action: 'ROUND_PRICES', details: JSON.stringify({ rule: 'retail and wholesale with cents up to the next 10; school: textbooks and story books every price up to the next 100, others with cents up to the next shilling', ...counts }) } });
 }, { timeout: 600_000, maxWait: 20_000 });
 // A laptop that pulled while the transaction ran may have moved its cursor past the first
 // updatedAt without seeing the new prices: mark the same products changed once more, after commit.

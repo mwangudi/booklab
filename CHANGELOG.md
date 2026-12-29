@@ -7,8 +7,11 @@ All notable changes to Booklab Bookshop. Dates are release dates to production
 
 - **Retail** and **wholesale**: a price with cents rounds **up** to the next **10 shillings** when
   saved (264.48 → 270); a whole-shilling price is never changed (412 stays 412).
-- **School**: every price rounds **up** to the next **100 shillings** (264.48 → 300, 412 → 500,
-  15 → 100); one already on a hundred stays.
+- **School, textbooks and story books**: every price rounds **up** to the next **100 shillings**
+  (264.48 → 300, 412 → 500, 15 → 100); one already on a hundred stays.
+- **School, every other product**: a price with cents rounds **up** to the next **shilling**
+  (264.48 → 265); a whole-shilling price is never changed. The product's category decides, for its
+  packs and branch prices too.
 - This covers product prices, pack prices and branch prices, whichever screen or upload saves
   them; the product form shows what a price will be saved as. Cost prices and documents already
   written are not changed.
@@ -17,7 +20,9 @@ All notable changes to Booklab Bookshop. Dates are release dates to production
 - Earlier the same day a first version also rounded whole retail and wholesale prices (retail to
   the next 5, wholesale and school to the next 10). It was undone with
   `backend/scripts/undo-round-to-5.mjs`: every price it changed went back to exactly what it was.
-  School prices then went to the next shilling, and later the same day to the next 100.
+  School prices then went to the next shilling, then every school price to the next 100, and
+  finally (`backend/scripts/restore-school-non-books.mjs`) only textbooks and story books kept the
+  100s; other products' school prices went back.
 
 ## 2026-12-28 (version 1.6) — Make an invoice from a quotation
 

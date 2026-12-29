@@ -319,7 +319,7 @@ Who can: admin and managers. Cashiers with the **Add or edit products** right.
 2. Open **Catalogue & Stock → Products** and press **New product (3)**.
 3. Type the name and choose the category. The code fills in by itself.
 4. Set the VAT rate: printed books are usually 0, stationery 16.
-5. Type the cost and retail price. Leave wholesale and school blank to charge the retail price. Prices round up when saved: retail and wholesale with cents to the next 10 shillings (264.48 is saved as 270; whole prices are saved as typed), and every school price to the next 100 shillings (264.48 or 265 is saved as 300, 412 as 500).
+5. Type the cost and retail price. Leave wholesale and school blank to charge the retail price. Prices round up when saved: retail and wholesale with cents to the next 10 shillings (264.48 is saved as 270; whole prices are saved as typed). School prices of **textbooks and story books** go up to the next 100 shillings (264.48 or 265 is saved as 300, 412 as 500); other products' school prices with cents go up to the next shilling (264.48 is saved as 265).
 6. Press **Create product**, then add its stock (number 9).
 
 ![Products](how-to/products.png)

@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { roundCatalogue } from '../lib/priceRounding.js';
+import { isSchoolBook, roundCatalogue } from '../lib/priceRounding.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { authGuard, requireRole, branchScope, enforceWriteBranch, isAdmin } from '../middleware/authGuard.js';
@@ -645,7 +645,7 @@ export async function stockRoutes(app: FastifyInstance) {
     const ids = [...new Set(body.rows.map((r) => r.bookId))];
     const books = await app.prisma.book.findMany({
       where: { id: { in: ids }, deletedAt: null },
-      select: { id: true, sku: true, title: true, unitPrice: true, priceWholesale: true, priceSchool: true, costPrice: true },
+      select: { id: true, sku: true, title: true, category: true, unitPrice: true, priceWholesale: true, priceSchool: true, costPrice: true },
     });
     const bookById = new Map(books.map((b) => [b.id, b]));
     const missing = ids.filter((id) => !bookById.has(id));
@@ -661,8 +661,8 @@ export async function stockRoutes(app: FastifyInstance) {
 
       for (const sent of body.rows) {
         // Round the prices now (see lib/priceRounding.ts) so the change check and the audit trail
-        // use what is stored. Cost is not rounded.
-        const row = roundCatalogue('Stock', sent);
+        // use what is stored; school prices follow the product's category. Cost is not rounded.
+        const row = roundCatalogue('Stock', sent, { schoolBook: isSchoolBook(bookById.get(sent.bookId)?.category) });
         let touched = false;
         // The name lives on the product itself, whichever branch the grid is showing.
         const book = bookById.get(row.bookId)!;

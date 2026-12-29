@@ -36,8 +36,11 @@ interface SkuSeries {
 /** Where the known series came from; any other series shows its prefix only. */
 /**
  * Prices round up on save (the server's lib/priceRounding.ts): retail and wholesale with cents to
- * the next 10 shillings; every school price to the next 100.
+ * the next 10 shillings; school prices of textbooks and story books, every one, to the next 100;
+ * other products' school prices with cents to the next shilling.
  */
+const schoolBook = (category: string) => ['textbook', 'storybook'].includes(category.toLowerCase().replace(/[^a-z]/g, '').replace(/s$/, ''));
+
 function roundHint(value: string, step: number, centsOnly: boolean): string | undefined {
   const n = Number(value);
   if (!value || !Number.isFinite(n) || n <= 0) return undefined;
@@ -45,7 +48,7 @@ function roundHint(value: string, step: number, centsOnly: boolean): string | un
   if (centsOnly && cents % 100 === 0) return undefined;
   const r = Math.ceil(cents / (step * 100)) * step;
   if (r * 100 === cents) return undefined;
-  return centsOnly ? `Will be saved as ${r} (cents round up to the next ${step}).` : `Will be saved as ${r} (school prices round up to the next ${step}).`;
+  return centsOnly ? `Will be saved as ${r} (cents round up to the next ${step === 1 ? 'shilling' : step}).` : `Will be saved as ${r} (school prices of textbooks and story books round up to the next ${step}).`;
 }
 
 const SERIES_NAMES: Record<string, string> = {
@@ -417,7 +420,7 @@ export default function ProductUpsertPage() {
               <FormField label="Wholesale price (KES)" hint={roundHint(form.priceWholesale, 10, true)}>
                 <Input type="number" min="0" step="0.01" value={form.priceWholesale} onChange={(e) => set('priceWholesale', e.target.value)} disabled={lockPrices} placeholder={form.unitPrice || '0'} className="font-mono" />
               </FormField>
-              <FormField label="School price (KES)" hint={roundHint(form.priceSchool, 100, false) ?? 'Rounds up to the next 100 shillings.'}>
+              <FormField label="School price (KES)" hint={schoolBook(form.category ?? '') ? roundHint(form.priceSchool, 100, false) ?? 'Textbooks and story books: rounds up to the next 100 shillings.' : roundHint(form.priceSchool, 1, true)}>
                 <Input type="number" min="0" step="0.01" value={form.priceSchool} onChange={(e) => set('priceSchool', e.target.value)} disabled={lockPrices} placeholder={form.unitPrice || '0'} className="font-mono" />
               </FormField>
             </div>
