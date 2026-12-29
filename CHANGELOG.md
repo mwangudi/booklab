@@ -3,6 +3,13 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-29 (version 1.8.1) — Website catalogue shorter on phones
+
+- On a phone the catalogue shows 20 products a page (48 on a computer or a phone turned sideways); `GET /api/public/catalogue` takes an optional `size` from 10 to 48, default 48.
+- Phone cards are compact: the title is cut at three lines; the code, author, category and stock share one line; the quantity box and Add button are smaller. The unit shows on phones when it is not a piece (for example "Per packet"), so a quantity is not misread.
+- Turning the phone keeps the same products on screen instead of going back to page 1. The top banner is shorter on phones.
+- A phone page is about 4,000 pixels of scrolling instead of about 10,000.
+
 ## 2026-12-29 (version 1.8) — Schools order from the website, Booklab quotes
 
 - The website catalogue (`/catalogue`) lists **every active product**, not only what is in stock,

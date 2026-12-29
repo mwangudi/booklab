@@ -47,6 +47,8 @@ const pageQuery = z.object({
   category: z.string().max(80).optional().default(''),
   inStock: z.enum(['1', 'true']).optional(),
   page: z.coerce.number().int().min(0).max(10_000).optional().default(0),
+  // Phones ask for fewer a page, so a page is a short scroll.
+  size: z.coerce.number().int().min(10).max(PUBLIC_PAGE).optional().default(PUBLIC_PAGE),
 });
 
 export async function publicCatalogueRoutes(app: FastifyInstance) {
@@ -69,15 +71,16 @@ export async function publicCatalogueRoutes(app: FastifyInstance) {
       rows = rows.map((b, i) => ({ b, i, r: rank(b) })).sort((x, y) => x.r - y.r || x.i - y.i).map((x) => x.b);
     }
     const total = rows.length;
-    const pages = Math.max(1, Math.ceil(total / PUBLIC_PAGE));
+    const size = p.size;
+    const pages = Math.max(1, Math.ceil(total / size));
     const page = Math.min(p.page, pages - 1);
-    const items = rows.slice(page * PUBLIC_PAGE, page * PUBLIC_PAGE + PUBLIC_PAGE).map((b) => ({
+    const items = rows.slice(page * size, page * size + size).map((b) => ({
       id: b.id, sku: b.sku, title: b.title, author: b.author, category: b.category, unit: b.unit, inStock: stocked.has(b.id),
     }));
     // Stock changes all day; a minute's caching is plenty for a catalogue.
     reply.header('Cache-Control', 'public, max-age=60');
     return {
-      items, total, page, pages, pageSize: PUBLIC_PAGE, all: books.length,
+      items, total, page, pages, pageSize: size, all: books.length,
       categories: [...categoryCounts].map(([category, count]) => ({ category, count })).sort((a, b) => a.category.localeCompare(b.category)),
     };
   });
