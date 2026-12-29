@@ -3,7 +3,7 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
-## 2026-12-29 (version 1.7) — Price rounding rules
+## 2026-12-29 (versions 1.7–1.7.3) — Price rounding rules
 
 - **Retail** and **wholesale**: a price with cents rounds **up** to the next **10 shillings** when
   saved (264.48 → 270); a whole-shilling price is never changed (412 stays 412).
@@ -13,7 +13,8 @@ All notable changes to Booklab Bookshop. Dates are release dates to production
   (264.48 → 265); a whole-shilling price is never changed. The product's category decides, for its
   packs and branch prices too.
 - This covers product prices, pack prices and branch prices, whichever screen or upload saves
-  them; the product form shows what a price will be saved as. Cost prices and documents already
+  them; the product form shows what a price will be saved as. The how-to guide (number 25,
+  "How prices are rounded") has the full table and examples. Cost prices and documents already
   written are not changed.
 - Existing prices were rounded with `backend/scripts/round-prices.mjs` (lists of changes kept;
   `ROUND_PRICES` entries in the audit trail). Laptops get the new prices on their next sync.

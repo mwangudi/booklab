@@ -319,7 +319,7 @@ Who can: admin and managers. Cashiers with the **Add or edit products** right.
 2. Open **Catalogue & Stock → Products** and press **New product (3)**.
 3. Type the name and choose the category. The code fills in by itself.
 4. Set the VAT rate: printed books are usually 0, stationery 16.
-5. Type the cost and retail price. Leave wholesale and school blank to charge the retail price. Prices round up when saved: retail and wholesale with cents to the next 10 shillings (264.48 is saved as 270; whole prices are saved as typed). School prices of **textbooks and story books** go up to the next 100 shillings (264.48 or 265 is saved as 300, 412 as 500); other products' school prices with cents go up to the next shilling (264.48 is saved as 265).
+5. Type the cost and retail price. Leave wholesale and school blank to charge the retail price. Prices round up when saved: see **How prices are rounded** under number 25.
 6. Press **Create product**, then add its stock (number 9).
 
 ![Products](how-to/products.png)
@@ -340,6 +340,34 @@ For a long list, the admin can press **Import CSV (2)**, then **Download templat
 3. Type the price and press **Save price**. **Reset to catalogue** goes back to the main price.
 
 A branch with its own price keeps it when the main price changes.
+
+### How prices are rounded
+
+Booklab rounds a price **up** when it is saved, whichever screen or upload saves it: the product form, **Edit in grid**, **Import CSV**, a branch price or a pack price. You do not need to round prices yourself.
+
+| Price | Textbooks and story books | Every other product |
+|---|---|---|
+| Retail | With cents: up to the next 10 shillings. Whole: saved as typed. | The same |
+| Wholesale | With cents: up to the next 10 shillings. Whole: saved as typed. | The same |
+| School | **Always** up to the next 100 shillings. | With cents: up to the next shilling. Whole: saved as typed. |
+
+Examples:
+
+| Typed | Textbook or story book | Stationery and other products |
+|---|---|---|
+| Retail 264.48 | 270 | 270 |
+| Retail 412 | 412 | 412 |
+| School 264.48 | 300 | 265 |
+| School 412 | 500 | 412 |
+| School 15 | 100 | 15 |
+| School 300 | 300 | 300 |
+
+- The **category** decides which column applies, for the product's packs and branch prices too. Textbook and Story Book count however they are spelt (TEXTBOOK, Text Book, Story Books).
+- On the product form, a line under each price shows what it will be saved as, for example *Will be saved as 300*.
+- If you move a product into Textbook or Story Book, its school price goes up to the next 100 when you save. Its branch school prices follow the next time they are saved. Only the admin can make this change if it raises the price.
+- A product with no school price charges schools its retail price. Give it a school price if schools should pay more.
+- A pack with no school price of its own charges schools the lower of the school piece price times the number in the pack and the pack's retail price. Give the pack its own school price if schools should pay more.
+- Cost prices are never rounded. Invoices, quotations and sales already made keep their prices.
 
 ## 26. Sell by the dozen or box
 

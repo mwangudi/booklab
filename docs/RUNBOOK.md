@@ -248,6 +248,18 @@ it; when needed:
 
 ## Standing facts
 
+- **Price rounding (since 29 December 2026, v1.7.3):** `backend/src/lib/priceRounding.ts`
+  rounds every catalogue price the server saves (Prisma `$use` middleware: Book, ProductPack,
+  Stock). Retail and wholesale with cents: up to the next 10. School: Textbook and Story Book
+  (by `standardCategory`) always up to the next 100; other products with cents up to the next
+  shilling. Cost and document lines are never rounded. To change a rule, change it there, in
+  `backend/scripts/round-prices.mjs` (one-time rounding of existing prices: report, then `GO`,
+  writes a change CSV and a `ROUND_PRICES` audit row, bumps `updatedAt` for laptops) and in the
+  hint in `frontend/src/pages/ProductUpsertPage.tsx`. Confirm any new rule with worked examples
+  and live counts before running it. Change lists from 29 December are in `/root/backups/`
+  (`round-*-20261229-applied.csv`, `undo-round-20261229-applied.csv`,
+  `restore-school-20261229-applied.csv`); they are the only record of the earlier prices.
+
 - **Nightly backup:** `/etc/cron.d/booklab-backup`, 02:30 Kenya time, into
   `/root/backups/nightly/`, kept 30 days, log `/var/log/booklab-backup.log`. The restore
   has been tested.

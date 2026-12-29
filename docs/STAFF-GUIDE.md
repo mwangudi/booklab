@@ -66,6 +66,7 @@ Cashiers cannot go below the set price on invoices and quotations either, unless
 ## Branch laptops
 
 - The laptop syncs by itself every minute when it has internet. **Sync now**, at the top, does it at once, and shows when it last synced and what is waiting.
+- **Prices round up when saved.** Retail and wholesale with cents go up to the next 10 shillings. School prices of textbooks and story books always go up to the next 100; other products' school prices with cents go up to the next shilling. Whole prices are saved as typed, apart from textbook and story-book school prices. The how-to guide (number 25) has examples.
 - **Products and prices are changed on the website only.** On a laptop, the buttons marked **on website** open the right page there. The laptop receives the change at its next sync.
 - **Suppliers are added on the website only**, and stock is transferred between branches there, or on the Admin laptop.
 - Sales, stock takes, goods received, invoices, payments and customers entered on the laptop go to the website.

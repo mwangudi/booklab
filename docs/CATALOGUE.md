@@ -72,3 +72,11 @@ sales, invoices, goods receipts or stock.
 
 Also open: 703 of the 714 brochure products have no cost yet, so their profit shows as 100% until a
 cost is entered, for example when the goods are next received.
+
+## Price rounding (29 December 2026)
+
+All live prices were brought in line with the rounding rules (how-to guide, number 25):
+retail and wholesale with cents up to the next 10 shillings; school prices of textbooks and story
+books up to the next 100; other products' school prices with cents up to the next shilling. Whole
+retail and wholesale prices were not changed. The lists of every change are on the server in
+`/root/backups/` (see `docs/RUNBOOK.md`, Standing facts).
