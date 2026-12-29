@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { roundCatalogue, settlePackTiers, settleTiers } from '../lib/priceRounding.js';
+import { roundCatalogue } from '../lib/priceRounding.js';
 import { z } from 'zod';
 import type { Book } from '@prisma/client';
 import { authGuard, requireRole, isAdmin, branchScope } from '../middleware/authGuard.js';
@@ -206,7 +206,7 @@ export async function bookRoutes(app: FastifyInstance) {
     const parsed = bookSchema.parse(req.body);
     // Round before saving so the audit trail shows the stored prices (see lib/priceRounding.ts).
     const { packs: rawPacks, ...body } = roundCatalogue('Book', parsed);
-    const packs = rawPacks && roundCatalogue('ProductPack', rawPacks, { piece: Number(body.unitPrice) });
+    const packs = rawPacks && roundCatalogue('ProductPack', rawPacks);
     if (packs?.length) {
       const problem = packProblem(body.unit, packs);
       if (problem) return reply.code(400).send({ error: problem });
@@ -235,13 +235,9 @@ export async function bookRoutes(app: FastifyInstance) {
     if (!before) return reply.code(404).send({ error: 'Book not found' });
     const oldPacks = await app.prisma.productPack.findMany({ where: { bookId: id }, select: PACK_FIELDS });
     // Round as the save will (lib/priceRounding.ts), so the change checks and the audit trail see
-    // the stored prices: tiers sent back unchanged stay as they are, tiers are capped by retail.
-    const oldRetail = Number(before.unitPrice);
-    const { packs: rawSent, ...sentBody } = parsed;
-    settleTiers(sentBody as Record<string, unknown>, before, oldRetail, sentBody.unitPrice != null ? Number(sentBody.unitPrice) : oldRetail);
-    const body = roundCatalogue('Book', sentBody, { retail: oldRetail });
-    const newPiece = body.unitPrice != null ? Number(body.unitPrice) : oldRetail;
-    const sentPacks = rawSent && settlePackTiers(roundCatalogue('ProductPack', rawSent, { piece: newPiece }), oldPacks, rawSent, oldRetail, newPiece);
+    // the stored prices.
+    const { packs: rawSent, ...body } = roundCatalogue('Book', parsed);
+    const sentPacks = rawSent && roundCatalogue('ProductPack', rawSent);
     const packs = sentPacks && packKey(sentPacks) !== packKey(oldPacks) ? sentPacks : undefined;
     if (packs) {
       if (!isAdmin(req)) return reply.code(403).send({ error: 'Packs and their prices apply to every branch, so only an admin can change them.' });

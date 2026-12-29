@@ -3,17 +3,20 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
-## 2026-12-29 (version 1.7) — Round prices
+## 2026-12-29 (version 1.7) — No cents in prices
 
-- Catalogue prices are whole round figures: a **retail** price rounds up to the next **5 shillings**,
-  a **wholesale** or **school** price up to the next **10**, but never above retail: a tier price at
-  or below retail that would round past it takes the retail figure (264.48 for both → 265 and 265;
-  retail 300, school 281 → school 290). This
-  covers product prices, pack prices and branch prices, whichever screen or upload saves them; the
-  product form shows what a typed price will be saved as. Cost prices and documents already written
-  are not changed.
-- Existing prices were rounded once with `backend/scripts/round-prices.mjs` (list of changes kept;
-  one `ROUND_PRICES` entry in the audit trail). Laptops get the new prices on their next sync.
+- A catalogue price with cents rounds **up** when saved: **retail** and **wholesale** to the next
+  **10 shillings**, **school** to the next **shilling** (264.48 → retail 270, wholesale 270,
+  school 265). A whole-shilling price is never changed (412 stays 412). This covers product
+  prices, pack prices and branch prices, whichever screen or upload saves them; the product form
+  shows what a price with cents will be saved as. Cost prices and documents already written are
+  not changed.
+- Existing prices with cents were rounded once with `backend/scripts/round-prices.mjs` (list of
+  changes kept; one `ROUND_PRICES` entry in the audit trail). Laptops get the new prices on their
+  next sync.
+- Earlier the same day a first version also rounded whole-shilling prices (retail to the next 5,
+  wholesale and school to the next 10). It was undone with `backend/scripts/undo-round-to-5.mjs`
+  before the rounding above: every price it changed went back to exactly what it was.
 
 ## 2026-12-28 (version 1.6) — Make an invoice from a quotation
 
