@@ -38,9 +38,10 @@ export async function requestRoutes(app: FastifyInstance) {
       include: { items: { include: { book: { select: { sku: true, title: true, unit: true, deletedAt: true } } } } },
     });
     if (!r) return reply.code(404).send({ error: 'Request not found' });
-    const [handler, invoice, stock] = await Promise.all([
+    const [handler, invoice, quotation, stock] = await Promise.all([
       r.handledById ? app.prisma.user.findUnique({ where: { id: r.handledById }, select: { name: true } }) : null,
       r.invoiceId ? app.prisma.invoice.findUnique({ where: { id: r.invoiceId }, select: { id: true, ref: true, number: true, status: true } }) : null,
+      r.quotationId ? app.prisma.quotation.findFirst({ where: { id: r.quotationId, deletedAt: null }, select: { id: true, ref: true, number: true, status: true } }) : null,
       app.prisma.stock.groupBy({ by: ['bookId'], where: { bookId: { in: r.items.map((i) => i.bookId) } }, _sum: { quantity: true } }),
     ]);
     // Staff see what the shop actually holds, to judge what can be supplied.
@@ -49,6 +50,7 @@ export async function requestRoutes(app: FastifyInstance) {
       ...r,
       handledBy: handler?.name ?? null,
       invoice,
+      quotation,
       items: r.items.map((i) => ({ ...i, onHand: held.get(i.bookId) ?? 0 })),
     };
   });
@@ -60,10 +62,17 @@ export async function requestRoutes(app: FastifyInstance) {
     const before = await app.prisma.customerRequest.findUnique({ where: { id } });
     if (!before) return reply.code(404).send({ error: 'Request not found' });
     if (before.status === 'INVOICED') return reply.code(409).send({ error: 'This request already has an invoice.' });
-    const updated = await app.prisma.customerRequest.update({ where: { id }, data: { status: body.status, handledById: req.user.id } });
+    // A quoted request may still be closed or cancelled (the school declined); it keeps its quotation link.
+    if (before.status === 'QUOTED' && body.status !== 'CLOSED' && body.status !== 'CANCELLED') {
+      return reply.code(409).send({ error: 'This request has a quotation. Work on the quotation instead.' });
+    }
+    // Reopening a request that still has its quotation puts it back to quoted.
+    const quoted = (body.status === 'NEW' || body.status === 'CONTACTED') && before.quotationId != null
+      && !!(await app.prisma.quotation.findFirst({ where: { id: before.quotationId, deletedAt: null }, select: { id: true } }));
+    const updated = await app.prisma.customerRequest.update({ where: { id }, data: { status: quoted ? 'QUOTED' : body.status, handledById: req.user.id } });
     await auditRequest(app.prisma, req, {
       entity: 'customerRequest', entityId: id, action: 'STATUS',
-      details: { number: before.number, from: before.status, to: body.status },
+      details: { number: before.number, from: before.status, to: updated.status },
     });
     return updated;
   });

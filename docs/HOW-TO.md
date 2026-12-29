@@ -1,6 +1,6 @@
 # Booklab how-to guide
 
-**Version 1.7, 29 December 2026**
+**Version 1.8, 29 December 2026**
 
 Step-by-step instructions for each job. Find the job in the list, then follow its number. The numbers in orange circles on the pictures match **(1)**, **(2)** and so on in the steps. Names and figures in the pictures are made up.
 
@@ -300,12 +300,16 @@ To record money not tied to one invoice, press **Record payment (3)** and leave 
 
 ## 23. Answer a website request
 
-Do this on the website; requests do not come to the laptops.
+Schools and offices order on the website: the catalogue at **booklabbookshop.co.ke/catalogue** lists every product (no prices), they add what they need or type their list, and send a request. Booklab answers with a quotation. Do this on the website; requests do not come to the laptops.
 
 1. Open **Customers & Invoicing → Website requests** and open the one marked new.
 2. Call the customer and agree the items, then press **Mark contacted**.
-3. Choose the customer, the branch supplying it and the price tier, then press **Make invoice for this customer**.
-4. Check the draft invoice, then issue it as in number 19.
+3. Choose the customer (or press **New customer … and quotation** to add the school from the request), the branch supplying it and the price tier (school by default).
+4. Press **Make quotation for this customer**. A draft quotation opens with the items at that tier's prices, VAT off, and the request's details and typed list in the notes. Items with no price yet come in at 0: price them.
+5. Add anything from the typed list, save, and send the quotation to the school (number 18).
+6. When the school accepts, open the quotation and press **Make invoice** (number 18), then issue it as in number 19.
+
+The request shows **Quoted** with a link to its quotation, and cannot be quoted twice. On the website, schools can search by title, author, code or ISBN, choose a category, or tick **In stock now only**.
 
 # Products
 

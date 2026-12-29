@@ -70,6 +70,7 @@ export default function QuotationEditorPage() {
   const isEdit = !!id && id !== 'new';
   const navigate = useNavigate();
   const here = useLocation();
+  const fromRequest = (here.state as { fromRequest?: { number: string; unpriced: string[] } } | null)?.fromRequest;
   const can = useCan();
   const { user, isAdmin } = useAuth();
 
@@ -539,6 +540,13 @@ export default function QuotationEditorPage() {
       {error && <Alert tone="red">{error}</Alert>}
       {attempted && shown?.any && <Alert tone="red">Some details need attention. They are marked in red below.</Alert>}
       {notice && <Alert tone="blue">{notice}</Alert>}
+      {fromRequest && quotation?.status === 'DRAFT' && (
+        <Alert tone={fromRequest.unpriced.length ? 'amber' : 'blue'}>
+          Made from website request {fromRequest.number}. Check the items and prices, add anything from the typed list in the notes,
+          then send it to the school.
+          {fromRequest.unpriced.length > 0 && <> These items have no price yet and came in at 0: {fromRequest.unpriced.join('; ')}.</>}
+        </Alert>
+      )}
       {isCopy(quotation) && <Alert tone="blue">{COPY_NOTE}</Alert>}
       {pendingShare && (
         <Alert tone="blue">

@@ -888,6 +888,8 @@ enum CustomerRequestStatus {
   INVOICED
   CLOSED
   CANCELLED
+  /// A quotation was made from it (December 2026); the invoice then comes from the quotation.
+  QUOTED
 }
 
 /// A request sent from the public catalogue on the website: what a school or
@@ -914,6 +916,8 @@ model CustomerRequest {
   status        CustomerRequestStatus @default(NEW)
   /// The draft invoice made from it, once staff have done so.
   invoiceId     Int?
+  /// The quotation made from it, once staff have done so.
+  quotationId   Int?
   handledById   Int?
   ip            String?               @db.VarChar(45)
   createdAt     DateTime              @default(now())

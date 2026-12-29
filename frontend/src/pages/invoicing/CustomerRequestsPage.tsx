@@ -20,7 +20,7 @@ export interface CustomerRequestRow {
   /** Typed into the website's quotation form instead of picking catalogue items. */
   listText: string | null;
   preferredBranch: string | null;
-  status: 'NEW' | 'CONTACTED' | 'INVOICED' | 'CLOSED' | 'CANCELLED';
+  status: 'NEW' | 'CONTACTED' | 'QUOTED' | 'INVOICED' | 'CLOSED' | 'CANCELLED';
   invoiceId: number | null;
   createdAt: string;
   _count?: { items: number };
@@ -29,6 +29,7 @@ export interface CustomerRequestRow {
 export const REQUEST_TONE: Record<CustomerRequestRow['status'], 'amber' | 'blue' | 'green' | 'gray' | 'red'> = {
   NEW: 'amber',
   CONTACTED: 'blue',
+  QUOTED: 'green',
   INVOICED: 'green',
   CLOSED: 'gray',
   CANCELLED: 'red',
@@ -51,6 +52,7 @@ export default function CustomerRequestsPage() {
             <option value="">All</option>
             <option value="NEW">New</option>
             <option value="CONTACTED">Contacted</option>
+            <option value="QUOTED">Quoted</option>
             <option value="INVOICED">Invoiced</option>
             <option value="CLOSED">Closed</option>
             <option value="CANCELLED">Cancelled</option>

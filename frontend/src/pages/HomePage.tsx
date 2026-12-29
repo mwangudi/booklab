@@ -113,7 +113,7 @@ function QuoteForm() {
         <h3 className="mt-3 font-display text-xl font-bold text-site-navy">Request received</h3>
         <p className="mt-2 text-sm">
           Your reference is <b className="font-display">{sent}</b>. We will call you on the number you gave to confirm the items,
-          then send the invoice and arrange delivery.
+          then send you a quotation. Once you accept it, we invoice and arrange delivery.
         </p>
       </div>
     );
@@ -441,8 +441,8 @@ export default function HomePage() {
           <p className={eyebrow}>School orders</p>
           <h2 className={h2}>Preparing for Term 1, Term 2 or the science fair?</h2>
           <p className="mt-3 text-site-ink/80">
-            Paste your booklist, lab requirements or the exercise books you need. We will call you back to confirm, then prepare
-            the invoice and arrange delivery.
+            Paste your booklist, lab requirements or the exercise books you need. We will call you back to confirm and send you
+            a quotation, then invoice and arrange delivery.
           </p>
           <ul className="mt-5 space-y-2.5 text-sm text-site-ink/85">
             {[

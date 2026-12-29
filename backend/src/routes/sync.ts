@@ -572,7 +572,7 @@ const quotationEvent = z.object({
   priceTier: z.enum(['RETAIL', 'WHOLESALE', 'SCHOOL']).catch('SCHOOL'),
   issueDate: z.coerce.date().optional(),
   validDays: z.number().int().min(1).max(365).catch(30),
-  notes: z.string().max(2000).nullish(),
+  notes: z.string().max(12000).nullish(),
   // A laptop not yet updated sends none of the VAT fields: its quotations have no VAT.
   chargeVat: z.boolean().default(false),
   vatMode: z.enum(['EXCLUSIVE', 'INCLUSIVE']).default('EXCLUSIVE'),

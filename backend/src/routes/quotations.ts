@@ -10,6 +10,7 @@ import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFl
 import { cashierPriceProblem, itemFields, linesToPriceCheck, kenyaYear, lineTotalFits, priceLines, withFreshNumber } from './invoices.js';
 import { mergedProductProblem } from '../lib/mergedProducts.js';
 import { withPackSizes } from '../lib/packs.js';
+import { requestBranch, requestCustomer, requestDocSchema, requestLines, requestNotes } from '../lib/requestDoc.js';
 
 /**
  * Quotations: a price offer to a customer, made on its own (not from an invoice).
@@ -29,7 +30,8 @@ const quotationSchema = z.object({
   vatMode: z.enum(['EXCLUSIVE', 'INCLUSIVE']).optional(),
   issueDate: dateString.optional(),
   validDays: z.number().int().min(1).max(365).optional(),
-  notes: z.string().max(2000).nullable().optional(),
+  // Room for a school's typed booklist carried from a website request (up to 7,000 characters).
+  notes: z.string().max(10000).nullable().optional(),
   items: z.array(itemFields.omit({ id: true }).refine(...lineTotalFits)).default([]),
 });
 const quotationUpdateSchema = quotationSchema.partial();
@@ -183,6 +185,67 @@ export async function quotationRoutes(app: FastifyInstance) {
       details: { number: created.number, customer: customer.name, total: priced.total, vat: priced.vatTotal, lines: priced.lines.length },
     });
     return reply.code(201).send(created);
+  });
+
+  /**
+   * Answer a website request with a draft quotation for the school (December 2026): its lines at
+   * the price tier chosen (school by default), VAT off as for any quotation, the request's
+   * details in the notes. The request is marked quoted and linked; a request that already has a
+   * quotation gets that one back. When the school accepts, Make invoice on the quotation.
+   */
+  app.post('/from-request/:id', { preHandler: requireCapability('invoice.create') }, async (req, reply) => {
+    const id = await idFromParam((req.params as { id: string }).id, (ref) => app.prisma.customerRequest.findUnique({ where: { ref }, select: { id: true } }));
+    if (id == null) return reply.code(404).send({ error: 'Request not found' });
+    const body = requestDocSchema.parse(req.body ?? {});
+    const request = await app.prisma.customerRequest.findUnique({ where: { id }, include: { items: true } });
+    if (!request) return reply.code(404).send({ error: 'Request not found' });
+    if (request.quotationId != null) {
+      const existing = await app.prisma.quotation.findFirst({ where: { id: request.quotationId, deletedAt: null }, select: { id: true, ref: true, number: true } });
+      if (existing) return reply.code(200).send({ quotation: existing, existing: true, unpriced: [] });
+    }
+    if (request.status === 'INVOICED' && request.invoiceId) return reply.code(409).send({ error: 'This request already has an invoice.' });
+
+    const customer = await requestCustomer(app, req, reply, request, body);
+    if (!customer) return reply;
+    const branchId = requestBranch(req, body);
+    const { lines, unpriced } = await requestLines(app, request.items, branchId, body.priceTier);
+    const vatMode = asVatMode(customer.vatMode);
+    const priced = priceLines(lines, vatMode, false);
+
+    const created = await withFreshNumber(() => app.prisma.$transaction(async (tx) => {
+      const q = await tx.quotation.create({
+        data: {
+          number: await nextNumber(branchId),
+          ref: newRef(),
+          customerId: customer.id,
+          branchId,
+          status: 'DRAFT',
+          priceTier: body.priceTier,
+          chargeVat: false,
+          vatMode,
+          notes: requestNotes(request),
+          subtotal: priced.subtotal,
+          vatTotal: priced.vatTotal,
+          total: priced.total,
+          createdById: req.user.id,
+          items: { create: priced.lines },
+        },
+        include: withItems,
+      });
+      // Claimed in the same transaction, so two people cannot answer one request twice.
+      const { count } = await tx.customerRequest.updateMany({
+        where: { id, quotationId: request.quotationId, status: { not: 'INVOICED' } },
+        data: { status: 'QUOTED', quotationId: q.id, handledById: req.user.id },
+      });
+      if (count === 0) throw Object.assign(new Error('Someone else has just answered this request. Refresh the page.'), { statusCode: 409 });
+      await queueQuotation(tx, q.id);
+      return q;
+    }));
+    await auditRequest(app.prisma, req, {
+      entity: 'quotation', entityId: created.id, branchId: created.branchId, action: 'CREATE',
+      details: { number: created.number, customer: customer.name, fromRequest: request.number, total: priced.total, lines: priced.lines.length, unpriced: unpriced.length },
+    });
+    return reply.code(201).send({ quotation: { id: created.id, ref: created.ref, number: created.number }, existing: false, unpriced });
   });
 
   app.patch('/:id', { preHandler: requireCapability('invoice.create') }, async (req, reply) => {

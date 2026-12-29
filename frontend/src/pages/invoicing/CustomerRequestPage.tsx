@@ -12,15 +12,17 @@ import { Select2 } from '../../components/Select2';
 import { Alert, Button, Card, FormField, Loading, PageHeader, Pill, SectionTitle, Select, Table, Td, Th } from '../../components/ui';
 import { REQUEST_TONE, type CustomerRequestRow } from './CustomerRequestsPage';
 import { invoicePath } from '../../lib/invoiceLink';
+import { quotationPath } from '../../lib/quotationLink';
 import { useCanonicalAddress } from '../../lib/recordLink';
 
 interface Detail extends CustomerRequestRow {
   handledBy: string | null;
   invoice: { id: number; ref?: string | null; number: string; status: string } | null;
+  quotation: { id: number; ref?: string | null; number: string; status: string } | null;
   items: Array<{ id: number; bookId: number; title: string; quantity: number; onHand: number; book: { sku: string; unit: string; deletedAt: string | null } }>;
 }
 
-/** One website request: who asked, for what, and turning it into an invoice. */
+/** One website request: who asked, for what, and answering it with a quotation. */
 export default function CustomerRequestPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -48,25 +50,25 @@ export default function CustomerRequestPage() {
     }
   };
 
-  const makeInvoice = async (createCustomer: boolean) => {
+  const makeQuotation = async (createCustomer: boolean) => {
     setBusy(true);
     setError(null);
     try {
-      const res = await api.post<{ invoice: { id: number; ref?: string | null }; unpriced: string[] }>(`/api/invoices/from-request/${id}`, {
+      const res = await api.post<{ quotation: { id: number; ref?: string | null }; unpriced: string[] }>(`/api/quotations/from-request/${id}`, {
         customerId: createCustomer ? undefined : Number(customerId),
         createCustomer: createCustomer || undefined,
         branchId: isAdmin ? branchId : undefined,
         priceTier: tier,
       });
-      navigate(invoicePath(res.invoice), { state: { unpriced: res.unpriced } });
+      navigate(quotationPath(res.quotation), { state: { fromRequest: { number: r?.number ?? '', unpriced: res.unpriced } } });
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : 'Could not make the invoice.');
+      setError(e instanceof ApiError ? e.message : 'Could not make the quotation.');
       setBusy(false);
     }
   };
 
   if (loading || !r) return <Loading />;
-  const done = r.status === 'INVOICED';
+  const done = r.status === 'INVOICED' || r.status === 'QUOTED';
   const short = r.items.filter((i) => i.onHand < i.quantity);
 
   return (
@@ -92,7 +94,7 @@ export default function CustomerRequestPage() {
           <div className="text-sm flex items-start gap-2"><MapPin className="h-4 w-4 mt-0.5 text-muted-foreground" />{r.location}</div>
           {r.preferredBranch && <div className="text-sm">Preferred branch: <b>{r.preferredBranch}</b></div>}
           {r.note && <div className="rounded-md bg-muted/60 p-2 text-sm whitespace-pre-wrap">{r.note}</div>}
-          {!done && can('invoice.create') && (
+          {(!done || r.status === 'QUOTED') && can('invoice.create') && (
             <div className="flex flex-wrap gap-2 pt-2">
               {r.status === 'NEW' && <Button variant="outline" onClick={() => setStatus('CONTACTED')} loading={busy}>Mark contacted</Button>}
               {r.status !== 'CANCELLED' && <Button variant="outline" onClick={() => setStatus('CANCELLED')} loading={busy}>Cancel request</Button>}
@@ -138,18 +140,25 @@ export default function CustomerRequestPage() {
         </Card>
       </div>
 
-      {done && r.invoice ? (
+      {r.status === 'INVOICED' && r.invoice ? (
         <Alert tone="green">
-          Invoiced as <Link to={invoicePath(r.invoice)} className="font-semibold underline">{r.invoice.number}</Link> ({r.invoice.status.toLowerCase()}).
+          Invoiced as <Link to={invoicePath(r.invoice)} className="font-semibold underline">{r.invoice.number}</Link> ({r.invoice.status.toLowerCase()})
+          {r.quotation && <> from quotation <Link to={quotationPath(r.quotation)} className="font-semibold underline">{r.quotation.number}</Link></>}.
           Issue it, then confirm delivery when the goods go out.
+        </Alert>
+      ) : r.quotation ? (
+        <Alert tone="green">
+          Quoted as <Link to={quotationPath(r.quotation)} className="font-semibold underline">{r.quotation.number}</Link> ({r.quotation.status.toLowerCase()}).
+          Send it to the school. When they accept, press <b>Make invoice</b> on the quotation.
         </Alert>
       ) : (
         can('invoice.create') && r.status !== 'CANCELLED' && (
           <Card className="p-4 space-y-3">
-            <SectionTitle>Make the invoice</SectionTitle>
+            <SectionTitle>Make the quotation</SectionTitle>
             <p className="text-sm text-muted-foreground">
-              Creates a draft invoice with these items at the chosen price tier. Check it, then issue it and print the delivery
-              note for transport. Items with no selling price yet come in at 0 and must be priced before the invoice can be issued.
+              Creates a draft quotation with these items at the chosen price tier (school prices by default). Check it, add anything
+              from the typed list, then send it to the school. When they accept, press <b>Make invoice</b> on the quotation.
+              Items with no selling price yet come in at 0: price them before sending.
             </p>
             <div className="grid sm:grid-cols-3 gap-3">
               <FormField label="Customer">
@@ -175,12 +184,12 @@ export default function CustomerRequestPage() {
               </FormField>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button onClick={() => makeInvoice(false)} loading={busy} disabled={!customerId || (isAdmin && !branchId)}>
-                <FileText className="h-4 w-4" /> Make invoice for this customer
+              <Button onClick={() => makeQuotation(false)} loading={busy} disabled={!customerId || (isAdmin && !branchId)}>
+                <FileText className="h-4 w-4" /> Make quotation for this customer
               </Button>
               {can('customer.manage') && (
-                <Button variant="outline" onClick={() => makeInvoice(true)} loading={busy} disabled={isAdmin && !branchId}>
-                  New customer “{r.organisation || r.name}” and invoice
+                <Button variant="outline" onClick={() => makeQuotation(true)} loading={busy} disabled={isAdmin && !branchId}>
+                  New customer “{r.organisation || r.name}” and quotation
                 </Button>
               )}
             </div>

@@ -3,6 +3,20 @@
 All notable changes to Booklab Bookshop. Dates are release dates to production
 (`https://www.booklabbookshop.co.ke`).
 
+## 2026-12-29 (version 1.8) — Schools order from the website, Booklab quotes
+
+- The website catalogue (`/catalogue`) lists **every active product**, not only what is in stock,
+  still with no prices. Products held at a branch show **In stock**; **In stock now only** filters
+  to them. Search (title, author, code, ISBN; any word order) and paging (48 a page) run on the
+  server, so a phone loads one page at a time.
+- A website request is answered with **Make quotation for this customer**: a draft quotation at the
+  school tier by default, VAT off, the request's details and typed list in the notes. The request
+  shows **Quoted** and links to it; it cannot be quoted twice, and an invoice comes from the
+  quotation (**Make invoice**, 1.6), not from the request. The website's wording now says a
+  quotation comes first.
+- Migration `20261229140000_request_quotation` (additive): request status `QUOTED` and
+  `CustomerRequest.quotationId`.
+
 ## 2026-12-29 (versions 1.7–1.7.3) — Price rounding rules
 
 - **Retail** and **wholesale**: a price with cents rounds **up** to the next **10 shillings** when

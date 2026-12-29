@@ -48,7 +48,7 @@ export default function RequestPage() {
             <h1 className="font-display text-2xl font-bold text-site-navy">Request sent</h1>
             <p>
               Your reference is <b className="font-mono">{sent}</b>. We will call you on the number you gave to confirm the
-              items, send the invoice and arrange delivery.
+              items and send you a quotation. Once you accept it, we invoice and arrange delivery.
             </p>
             <Link to="/catalogue" className="inline-block text-primary hover:underline">Back to the catalogue</Link>
           </div>

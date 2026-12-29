@@ -10,6 +10,7 @@ import { refuseCopy } from '../lib/copies.js';
 import { SYNC_ROLE, enqueueOutbox, queueInvoice, queueCustomerPayment, queueQuotation } from '../lib/outbox.js';
 import { HEAD_OFFICE_CODE, LAPTOP_DOC_CODE, assertLaptopNumbering, cloudSeriesFloor, idFromParam, newRef, nextInSeries, seriesStem } from '../lib/docNumber.js';
 import { mergedProductProblem } from '../lib/mergedProducts.js';
+import { requestBranch, requestCustomer, requestDocSchema, requestLines, requestNotes } from '../lib/requestDoc.js';
 import { packPrice, packsByBook, sameUnit, withPackSizes } from '../lib/packs.js';
 
 const customerSchema = z.object({
@@ -58,7 +59,7 @@ const invoiceSchema = z.object({
   issueDate: z.string().refine((v) => !Number.isNaN(Date.parse(v)), 'Enter a valid invoice date.').optional(),
   dueDate: z.string().nullable().optional(),
   deliveryNoteNo: z.string().max(40).nullable().optional(),
-  notes: z.string().max(2000).nullable().optional(),
+  notes: z.string().max(12000).nullable().optional(),
   receivedBy: z.string().max(120).nullable().optional(),
   receivedIdNo: z.string().max(60).nullable().optional(),
   receivedDesignation: z.string().max(120).nullable().optional(),
@@ -833,66 +834,17 @@ export async function invoiceRoutes(app: FastifyInstance) {
   app.post('/from-request/:id', { preHandler: requireCapability('invoice.create') }, async (req, reply) => {
     const id = await idFromParam((req.params as { id: string }).id, (ref) => app.prisma.customerRequest.findUnique({ where: { ref }, select: { id: true } }));
     if (id == null) return reply.code(404).send({ error: 'Request not found' });
-    const body = z.object({
-      customerId: z.number().int().optional(),
-      createCustomer: z.boolean().optional(),
-      branchId: z.number().int().nullable().optional(),
-      priceTier: z.enum(['RETAIL', 'WHOLESALE', 'SCHOOL']).default('SCHOOL'),
-    }).parse(req.body ?? {});
+    const body = requestDocSchema.parse(req.body ?? {});
     const request = await app.prisma.customerRequest.findUnique({ where: { id }, include: { items: true } });
     if (!request) return reply.code(404).send({ error: 'Request not found' });
     if (request.status === 'INVOICED' && request.invoiceId) return reply.code(409).send({ error: 'This request already has an invoice.' });
+    if (request.quotationId != null) return reply.code(409).send({ error: 'This request has a quotation. Make the invoice from the quotation.' });
 
-    let customer;
-    if (body.customerId) {
-      customer = await app.prisma.customer.findUnique({ where: { id: body.customerId } });
-      if (!customer || customer.deletedAt) return reply.code(400).send({ error: 'Choose a valid customer.' });
-    } else if (body.createCustomer) {
-      if (!(await can(app.prisma, req.user, 'customer.manage'))) {
-        return reply.code(403).send({ error: 'You do not have permission to add customers. Choose an existing customer.' });
-      }
-      customer = await app.prisma.customer.create({
-        data: {
-          ref: newRef(),
-          name: request.organisation || request.name,
-          type: request.organisation ? 'SCHOOL' : 'INDIVIDUAL',
-          contactPerson: request.name,
-          phone: request.phone,
-          email: request.email,
-          address: request.location,
-          notes: `From website request ${request.number}`,
-        },
-      });
-      await queueCustomer(app.prisma, customer);
-      await auditRequest(app.prisma, req, {
-        entity: 'customer', entityId: customer.id, action: 'CREATE', details: { name: customer.name, fromRequest: request.number },
-      });
-    } else {
-      return reply.code(400).send({ error: 'Choose the customer to invoice, or create one from the request.' });
-    }
-
-    const branchId = isAdmin(req) ? body.branchId ?? req.user.branchId ?? null : req.user.branchId ?? null;
-    const ids = request.items.map((i) => i.bookId);
-    const [books, shelf] = await Promise.all([
-      app.prisma.book.findMany({ where: { id: { in: ids } }, select: { id: true, title: true, unit: true, vatRate: true, unitPrice: true, priceWholesale: true, priceSchool: true } }),
-      branchId == null ? Promise.resolve([]) : app.prisma.stock.findMany({ where: { branchId, bookId: { in: ids } }, select: { bookId: true, price: true, priceWholesale: true, priceSchool: true } }),
-    ]);
-    const bookById = new Map(books.map((b) => [b.id, b]));
-    const shelfById = new Map(shelf.map((x) => [x.bookId, x]));
+    const customer = await requestCustomer(app, req, reply, request, body);
+    if (!customer) return reply;
+    const branchId = requestBranch(req, body);
     const tier = body.priceTier;
-    const priceOf = (bookId: number) => {
-      const b = bookById.get(bookId)!;
-      const sh = shelfById.get(bookId);
-      const retail = Number(sh?.price ?? b.unitPrice);
-      if (tier === 'WHOLESALE') return Number(sh?.priceWholesale ?? b.priceWholesale ?? retail);
-      if (tier === 'SCHOOL') return Number(sh?.priceSchool ?? b.priceSchool ?? retail);
-      return retail;
-    };
-    const lines = request.items.map((i) => {
-      const b = bookById.get(i.bookId)!;
-      return { bookId: i.bookId, description: b.title, unit: b.unit || 'Piece', packSize: 1, quantity: i.quantity, unitPrice: priceOf(i.bookId), vatRate: Number(b.vatRate) };
-    });
-    const unpriced = lines.filter((l) => l.unitPrice <= 0).map((l) => l.description);
+    const { lines, unpriced } = await requestLines(app, request.items, branchId, tier);
     const chargeVat = customer.chargeVat;
     const vatMode = asVatMode(customer.vatMode);
     const priced = priceLines(lines, vatMode, chargeVat);
@@ -907,12 +859,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
           priceTier: tier,
           chargeVat,
           vatMode,
-          notes: [
-            `Website request ${request.number} — deliver to: ${request.location}`,
-            request.preferredBranch ? `Preferred branch: ${request.preferredBranch}` : null,
-            request.listText ? `Requested list:\n${request.listText}` : null,
-            request.note ? `Customer note: ${request.note}` : null,
-          ].filter(Boolean).join('\n'),
+          notes: requestNotes(request),
           subtotal: priced.subtotal,
           vatTotal: priced.vatTotal,
           total: priced.total,
@@ -923,7 +870,7 @@ export async function invoiceRoutes(app: FastifyInstance) {
       });
       // Claimed in the same transaction, so two people cannot invoice one request twice.
       const { count } = await tx.customerRequest.updateMany({
-        where: { id, OR: [{ invoiceId: null }, { status: { not: 'INVOICED' } }] },
+        where: { id, quotationId: null, OR: [{ invoiceId: null }, { status: { not: 'INVOICED' } }] },
         data: { status: 'INVOICED', invoiceId: inv.id, handledById: req.user.id },
       });
       if (count === 0) throw Object.assign(new Error('This request already has an invoice.'), { statusCode: 409 });
@@ -1016,6 +963,8 @@ export async function invoiceRoutes(app: FastifyInstance) {
         include: withItems,
       });
       if (q.status !== 'ACCEPTED') await tx.quotation.update({ where: { id }, data: { status: 'ACCEPTED' } });
+      // A website request answered with this quotation is now invoiced too.
+      await tx.customerRequest.updateMany({ where: { quotationId: id, status: 'QUOTED' }, data: { status: 'INVOICED', invoiceId: inv.id } });
       return inv;
     }));
     // The quotation first, so the main system has it when the invoice naming it arrives.
